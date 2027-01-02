@@ -56,7 +56,8 @@ browser uses the person's own Privy session, and the public app id.
 - After `PAID` the server reads the network for a transfer of that asset to that wallet, after the block where the purchase began, from a transaction the
   wallet neither sent nor paid for. If the provider named a transaction of that network, only that one is the delivery. If not, an amount has to be believable for what was paid (2.50 to 25 reais for
   each USDC, fees included: a filter, not a rate). One that fits is the delivery. With several, FloFi says that it cannot tell, and points to the Portfolio.
-- The search waits 15 s, then longer, up to 30 min, for a day. The page and the worker share one lease, so each read is made once.
+- Nothing is decided on a read that left something out: a transaction a node lists and does not have yet, blocks not reached, or the newest 60 blocks of Base, which are read again the next time.
+- The search waits 15 s, then longer, up to 30 min, for a day. The page and the worker share one lease, so each read is made once. A page gets its answer first and the network is read after it.
 - On delivery the Portfolio and the unified balance are read again, and a linked Telegram chat hears of it once, without the amount. Until then the purchase has a line of its own and is in no balance.
 
 ## Limits to know
@@ -66,9 +67,10 @@ browser uses the person's own Privy session, and the public app id.
 - **No rate, fee, net amount or limit** in Privy's answer, so none is shown or estimated.
 - **Another deposit can be taken for the purchase** when it is of a similar amount, arrives between the start and the delivery, and the provider named no transaction. Whether Privy's `transaction_id` is the
   network's is not documented: ask with step 2. The balance is right either way.
+- **What the person's own automation wallet sends to their main wallet** looks like a deposit from anybody else, and can be taken the same way.
 - The reader needs an RPC that answers log queries of hundreds of blocks. One that takes only ten may not reach a payment made hours after the purchase began.
 - A legal hold over the tenant keeps purchases from a privacy erasure. The automatic cleaning after 180 days cannot see holds, as with scheduled payments: export the rows first if they must outlive it.
-- A wallet has to be linked to the FloFi account. MoonPay may refuse a person, a country or an amount on its own page.
+- A wallet has to be linked to the FloFi account, and one kept only for export is not offered. With several and none of them connected, the person chooses: FloFi picks none. MoonPay may refuse a person, a country or an amount on its own page.
 - Purchase records are kept for 180 days after their last change, and go with the account. An account with one is never merged as an empty duplicate.
 
 ## Nora: prepared, not integrated

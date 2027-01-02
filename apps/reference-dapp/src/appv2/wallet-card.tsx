@@ -201,7 +201,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
           {(['light', 'dark'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.theme === value}
             onClick={event => { settings.setTheme(settings.theme === 'dark' ? 'light' : 'dark'); focusOther(event.currentTarget); }}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
       <div className={styles.divider} role="separator"/>
-      {funds && <button type="button" role="menuitem" className={styles.item} onClick={choose(() => { closeDrawer(); openAddFunds(); })}>{tr('Add funds')}</button>}
+      {funds && <button type="button" role="menuitem" className={styles.item} onClick={choose(() => { openAddFunds(); closeDrawer(); }, true)}>{tr('Add funds')}</button>}
       {/* Switch wallet switches: to the other ecosystem's connected wallet, or through the existing connection flow for it (a cancel or a refusal
           keeps the wallet shown). The wallets of this browser and of the account are still managed on Credentials, in the navigation. */}
       <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy || !wallet.switchWallet}

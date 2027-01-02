@@ -39,9 +39,14 @@ export function createPrivyRamp({ appId, token, fetch: send = fetch }: PrivyRamp
   async function ask(path: string, method: 'PUT' | 'POST' | 'GET', body: unknown, signal?: AbortSignal): Promise<{ readonly status: number; readonly body: Record<string, unknown> | null }> {
     const access = await token();
     if (!access) throw new Error('RAMP_SIGN_IN_REQUIRED');
-    const response = await send(API + path, { method, cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
+    // By hand: `AbortSignal.any` is missing in browsers people still use.
+    const own = new AbortController(), stop = () => own.abort(), timer = setTimeout(stop, TIMEOUT_MS);
+    if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+    try {
+    const response = await send(API + path, { method, cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal: own.signal,
       headers: { accept: 'application/json', 'content-type': 'application/json', authorization: `Bearer ${access}`, 'privy-app-id': appId }, ...body === undefined ? {} : { body: JSON.stringify(body) } });
     return { status: response.status, body: object(await response.json().catch(() => null)) };
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
   }
   const source = ({ fiat, amount }: PrivyPurchase) => ({ asset: fiat, amount }), destination = ({ route, wallet }: PrivyPurchase) => ({ asset: route.asset, chain: route.network, address: wallet });
   return {

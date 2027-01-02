@@ -22,8 +22,7 @@ import { COPILOT_REPLAY_FORMAT_V2, COPILOT_SERVER_LIMITS, COPILOT_TUNING_DEFAULT
   createOpenAITransport, createReplayTransport, interpretCopilotV2, parseCopilotReplay, type CopilotLimiter, type CopilotModelSettings,
   type AiBillingSurface, type CopilotTelemetry, type CopilotTransport } from '../../server/copilot-service.ts';
 import type { ChannelAgent, ChannelInterpreter } from './conversation.ts';
-import { COPILOT_AGENT_FINAL_GRACE_MS, agentBudget, copilotAgentEnabled, runCopilotAgent, type CopilotAgentDeps } from '../../server/copilot-agent.ts';
-import { enabledRamps } from '../../ramp/config.ts';
+import { COPILOT_AGENT_FINAL_GRACE_MS, agentBudget, copilotAgentEnabled, copilotFundsOffered, runCopilotAgent, type CopilotAgentDeps } from '../../server/copilot-agent.ts';
 import { createProviderTransport } from '../../server/copilot-providers.ts';
 type CopilotProvider = Parameters<typeof createProviderTransport>[0];
 import { copilotToolkitOf, copilotToolsEnabled, turnToolkit, type CopilotToolkit } from '../../platform/copilot-tools.ts';
@@ -70,7 +69,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     const records: CopilotTelemetry[] = [], budget = agentBudget(env);
     // The turn's remaining time is this call's hard stop: its deadline leaves room for the final answer, and never exceeds the operator's.
     const deadlineMs = turn?.deadlineMs === undefined ? budget.deadlineMs : Math.max(1_000, Math.min(budget.deadlineMs, turn.deadlineMs - COPILOT_AGENT_FINAL_GRACE_MS));
-    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit, turn?.conversationId) : null, surface, funds: enabledRamps(env).length > 0, budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
+    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit, turn?.conversationId) : null, surface, funds: copilotFundsOffered(env), budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
       ...turn?.allow ? { allowRequest: turn.allow } : {}, ...turn?.language ? { toolLanguage: turn.language } : {},
       telemetry: record => { deps.telemetry?.(record); records.push(record); } });
     for (const record of records) await options.metrics?.(record);

@@ -20,7 +20,7 @@ a written confirmation from Privy is an owner step before production.
 
 - **Ramp layer** (`src/ramp`): a registry of providers and what each has, one flag for each, an operation with closed states, an idempotent store (migration 0053), and delivery read on the network.
 - **Add funds**: one dialog, from the wallet menu, the Portfolio and the chat. Pending money has its own line and is in no balance.
-- **Chat**: `add_funds`, offered only where a provider is on. With "deposit 500 reais and put it in Aave", the deposit is a button and the supply is a step with no amount: reais are not the amount of USDC that arrives.
+- **Chat**: `add_funds`, offered only where a provider is on. With "deposit 500 reais and put it in Aave", the deposit is a button and the supply is a step with no amount: reais are not the amount of USDC that arrives. That now holds for any step: a figure written in another currency than the stablecoin's own is asked about, also where nothing is bought.
 - **Worker**: finishes what its owner left and sends one Telegram message. No new queue, schedule or pipeline.
 - **Privacy**: a notice where it is on, 180 days kept, access and erasure requests, deletion with the account.
 
@@ -39,12 +39,13 @@ Everything below ran with stand-ins for Privy, MoonPay and the networks. **No pa
 - States, provider choice, delivery on both networks, the browser adapter: `src/ramp/ramp.test.ts`.
 - On PostgreSQL: one press sent three times, two accounts, refused combinations, late, failed, refunded and expired payments, an unreadable network, one transfer for two purchases, one
   Telegram message, dust, a named transaction, two payments for one transfer, the limit of open purchases, erasure, legal hold and pruning: `src/ramp/ramp.pg.test.ts`. Who may call what: `src/app/ramp-action.test.ts`. Migration and privileges: `certificate-0053.pg.test.ts`, `database-privileges.pg.test.ts`.
-- Page and dialog: `src/state/add-funds.test.ts`, `src/appv2/add-funds.test.tsx`. Looked at on 375 and 900 px, light and dark, PT and EN.
+- Page and dialog: `src/state/add-funds.test.ts`, `src/appv2/add-funds.test.tsx`. Looked at on 375 and 900 px, light and dark, PT and EN, before the review's last changes to it.
 - Chat with a scripted model: `src/evaluation/add-funds.test.ts`. With the flag off, a request to the model is what it was.
 
 ## Not verified
 
 - PIX through Privy and MoonPay, in sandbox or production. It needs the owner's dashboard steps.
 - Whether a live model calls the tool. That is the paid evaluation.
+- How the dialog looks after the review's changes (the wallet's name in the list, the line under a purchase, signing in again), and what a screen reader says.
 - The dialog inside a signed-in application, on a real phone, and the return from a bank's app.
 - Legal and regulatory fitness. That is the owner's review.

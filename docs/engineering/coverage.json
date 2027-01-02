@@ -15636,7 +15636,7 @@
         "Privy's types publish the three on-ramp routes the browser calls and no guide documents them.",
         "Provider status needs the person's own browser session: somebody who pays and never comes back is not told by FloFi.",
         "A deposit of a similar amount that arrives between the start and the delivery can be taken for the purchase when the provider names no transaction. Whether Privy's transaction_id is the network's is not documented.",
-        "No browser suite signs in an account and opens Add funds. The dialog is covered by component tests, and it was looked at by hand on phone and desktop widths with stand-ins for the server.",
+        "No browser suite signs in an account and opens Add funds. The dialog is covered by component tests, and it was looked at by hand on phone and desktop widths with stand-ins for the server, before the last review changes. Focus and announcements were never tried with a screen reader.",
         "Whether a live model calls add_funds was not measured. Telegram and WhatsApp point to the web app."
       ]
     }

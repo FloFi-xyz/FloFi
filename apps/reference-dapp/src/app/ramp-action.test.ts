@@ -2,9 +2,10 @@
 /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: the door of the purchases: who may ask, for which account, how often and in what shape. What is behind it is `ramp/ramp.pg.test.ts`'s. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ session: 'acct_mine' as string | null, path: '/app', allow: true, installed: true, buckets: [] as string[], calls: [] as unknown[][], ramps: -1, breaks: false }));
+const fake = vi.hoisted(() => ({ session: 'acct_mine' as string | null, path: '/app', allow: true, installed: true, buckets: [] as string[], calls: [] as unknown[][], ramps: -1, breaks: false, after: [] as (() => Promise<unknown>)[], saved: [] as unknown[] }));
+vi.mock('next/server', () => ({ after: (work: () => Promise<unknown>) => { fake.after.push(work); } }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-flofi-pathname': fake.path }) }));
-vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({ store: { walletAddresses: async (account: string) => [{ namespace: 'eip155', address: `wallet of ${account}` }] } }), currentAccountSession: async () => fake.session && { accountId: fake.session } }));
+vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({ store: { walletAddresses: async (account: string) => [{ namespace: 'eip155', address: `wallet of ${account}` }, { namespace: 'solana', address: 'old' }, { namespace: 'solana', address: 'signs in' }], wallets: async () => fake.saved } }), currentAccountSession: async () => fake.session && { accountId: fake.session } }));
 vi.mock('../accounts/privy-server', () => ({ privyBrowserConfig: () => ({ appId: 'app' }) }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) }));
 vi.mock('../platform', () => ({ fixedWindow: () => ({ allow: async (bucket: string) => { fake.buckets.push(bucket); return fake.allow; } }) }));
@@ -16,7 +17,7 @@ const ID = `ramp_${'a'.repeat(26)}`, PRESS = 'press-000000000001', request = { p
 const scope = (account: string) => conversationScopeOf(conversationScopeKey(process.env), 'default', account);
 /** Absent: the page names no account. Null: it was loaded with none, so a session that is here now is another one. */
 const every = (of: string | null | undefined) => [rampOverview(of), startRamp(PRESS, request, of), bindRamp(ID, 'ses-1', of), reportRamp(ID, { signal: 'PAID', transaction: null }, of), cancelRamp(ID, of)];
-beforeEach(() => { Object.assign(fake, { session: 'acct_mine', path: '/app', allow: true, installed: true, buckets: [], calls: [], ramps: -1, breaks: false }); vi.stubEnv('FLOFI_SESSION_SECRET', 's'.repeat(40)); vi.stubEnv('FLOFI_RAMP_PRIVY_MOONPAY', 'sandbox'); });
+beforeEach(() => { Object.assign(fake, { session: 'acct_mine', path: '/app', allow: true, installed: true, buckets: [], calls: [], ramps: -1, breaks: false, after: [], saved: [] }); vi.stubEnv('FLOFI_SESSION_SECRET', 's'.repeat(40)); vi.stubEnv('FLOFI_RAMP_PRIVY_MOONPAY', 'sandbox'); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('the server actions of a purchase', () => {
@@ -33,6 +34,13 @@ describe('the server actions of a purchase', () => {
   });
   it('still read, follow and cancel what there is once it was turned off, with no provider to start with', async () => {
     vi.stubEnv('FLOFI_RAMP_PRIVY_MOONPAY', 'disabled'); expect(await rampOverview()).toEqual({ ok: true, value: 'DONE' }); expect(fake.ramps).toBe(0); expect(await cancelRamp(ID)).toEqual({ ok: true, value: 'DONE' });
+  });
+  it('answer before the network is looked at, and look at it after', async () => {
+    await rampOverview(); expect(fake.calls.map(([name]) => name)).toEqual(['overview']); expect(fake.after).toHaveLength(1); await fake.after[0]!(); expect(fake.calls.at(-1)).toEqual(['settle', 'acct_mine']);
+  });
+  it('offer the account’s wallets by name, and none that is only kept for export', async () => {
+    fake.saved = [{ ecosystem: 'evm', address: 'wallet of acct_mine', label: 'Main', origin: 'external', provider: 'io.metamask' }, { ecosystem: 'solana', address: 'old', label: 'Old', origin: 'generated', provider: 'turnkey' }]; await rampOverview();
+    expect(fake.calls[0]![2]).toEqual([{ namespace: 'eip155', address: 'wallet of acct_mine', label: 'Main' }, { namespace: 'solana', address: 'signs in', label: '' }]);
   });
   it('are counted for each account, starting apart from reading', async () => {
     await Promise.all(every(undefined)); expect(fake.buckets.sort()).toEqual(['ramp:read:acct_mine', 'ramp:read:acct_mine', 'ramp:read:acct_mine', 'ramp:read:acct_mine', 'ramp:start:acct_mine']);

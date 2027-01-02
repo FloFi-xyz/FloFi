@@ -29,9 +29,16 @@ describe('adding funds in the chat', () => {
       const done = await asked(say, [call]); expect(done.cards, say).toEqual([card]); expect(done.plan).toEqual([]); expect(done.authority).toEqual([]); expect(done.writes).toEqual([]); expect(done.sent).not.toMatch(PRIVATE);
     }
   });
-  it('keeps what follows the deposit apart: the money is never the amount of the step', async () => {
-    const done = await asked('Quero depositar 500 reais e aplicar na Aave.', [funds({ amount: '500' }), ['propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', protocol: 'AAVE_V3', network: 'BASE', asset: 'USDC', amount: null }] }]]);
-    expect(done.cards).toEqual(['FUNDS 500 ?']); expect(done.plan.join(' ')).not.toContain('500'); expect(done.authority).toEqual([]); expect(done.writes).toEqual([]);
+  it('keeps what follows the deposit apart: the money is never the amount of the step, whatever the model calls it with', async () => {
+    const supply = (amount: string | null): Call => ['propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', protocol: 'AAVE_V3', network: 'BASE', asset: 'USDC', amount }] }];
+    for (const amount of [null, '500']) { const done = await asked('Quero depositar 500 reais e aplicar na Aave.', [funds({ amount: '500' }), supply(amount)], { then: [{ text: 'ok' }] });
+      expect(done.cards, String(amount)).toEqual(['FUNDS 500 ?']); expect(done.plan.join(' ')).not.toContain('500'); expect(done.sent, 'the step is there, and its amount is what is missing').toMatch(/Engine result[^"]*(?:quant|valor)/i); expect(done.sent).not.toMatch(/stablecoin de BRL|BRS/); expect(done.authority).toEqual([]); expect(done.writes).toEqual([]); }
+    // The same figure of the token itself is its amount.
+    expect((await asked('aplica 500 USDC na Aave na Base', [supply('500')])).plan.join(' ')).toContain('500 USDC');
+  });
+  it('leaves the next step alone when there is no purchase for it', async () => {
+    const done = await asked('Comprar USDC com cartão e aplicar na Aave', [funds({ method: 'CARD', asset: 'USDC' }), ['propose_workflow_steps', { language: 'PT', actions: [{ type: 'SUPPLY', protocol: 'AAVE_V3', network: 'BASE', asset: 'USDC', amount: null }] }]], { then: [{ text: 'ok' }] });
+    expect(done.text).toContain('com PIX'); expect(done.cards).toEqual([]); expect(done.plan).toEqual([]);
   });
   it('says what it cannot do, and offers nothing in its place', async () => {
     for (const [say, call, text] of [['Quero comprar USDC com cartão', funds({ method: 'CARD', asset: 'USDC' }), 'com PIX'], ['quero sacar 100 reais no pix', ['add_funds', { op: 'WITHDRAW', amount: '100', currency: 'BRL', method: 'PIX' }], 'ainda não converte']] as const satisfies readonly (readonly [string, Call, string])[]) {

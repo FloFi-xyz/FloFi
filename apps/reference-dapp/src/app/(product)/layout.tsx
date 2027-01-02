@@ -86,7 +86,7 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     // BUILD-FLOFI-UX-FIX-003: what `learningAvailability()` returns, known with the page instead of asked when Settings first opens.
     learningTier: learningConfig(process.env).enabled ? 'ENABLED' as const : sessionAdaptation(process.env) ? 'SESSION' as const : 'OFF' as const,
     platformFeeCollection: platformFeeActivation(process.env).collection.active,
-    addFunds: enabledRamps(process.env).length ? 'OFFERED' as const : rampsConfigured(process.env) ? 'STOPPED' as const : undefined,
+    addFunds: legacyAppSurface(process.env) ? undefined : enabledRamps(process.env).length ? 'OFFERED' as const : rampsConfigured(process.env) ? 'STOPPED' as const : undefined,
     localRehearsals: localRehearsals(process.env) };
   // BUILD-FLOFI-PRIVY-UX-001: the person's Privy wallets sign here (with Privy's own confirmation), and Disconnect logs out of Privy. The page
   // runs under the proxy's nonce policy (account-csp.ts productPagePolicy): Next.js puts the nonce on its own scripts.

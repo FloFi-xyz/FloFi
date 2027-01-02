@@ -15,6 +15,7 @@ describe('a request to add funds', () => {
   });
   it('keeps only an amount of money that the person wrote', () => {
     for (const [amount, text] of [['1000', 'quero adicionar 1.000 reais na Base'], ['1000', 'bota mil reais aí'], ['50.25', 'deposita 50,25 reais'], ['500', 'quinhentos reais no pix']] as const) expect(fundsAmountSaid(amount, [text]), text).toBe(true);
+    for (const words of [['troca 500 USDC por ETH', 'oi', 'quero depositar reais no pix'], ['quero 500% de reais']]) expect(fundsAmountSaid('500', words), words.join()).toBe(false);
     expect(answer({ amount: '500', currency: 'BRL' }).card).toEqual({ kind: 'FUNDS', amount: '500', routeId: null });
     // A figure nobody wrote, and one of no currency: the field is left for the person.
     expect(answer({ amount: '900', currency: 'BRL' }).card).toMatchObject({ amount: null }); expect(answer({ amount: '500' }).card).toMatchObject({ amount: null });
@@ -23,7 +24,7 @@ describe('a request to add funds', () => {
     expect(answer({ network: 'BASE' }).card).toMatchObject({ routeId: 'base-usdc' }); expect(answer({ network: 'SOLANA' }).card).toMatchObject({ routeId: 'solana-usdc' }); expect(answer({}).card).toMatchObject({ routeId: null });
   });
   it('names what nobody here has, and offers nothing in its place', () => {
-    for (const [fields, text] of [[{ op: 'WITHDRAW' }, 'ainda não converte cripto em reais'], [{ currency: 'USD' }, 'em reais (BRL)'], [{ method: 'CARD' }, 'com PIX'], [{ asset: 'ETH' }, 'só USDC'], [{ asset: 'BRS' }, 'só USDC'], [{ network: 'ARBITRUM' }, 'Base ou na Solana']] as const) { const said = answer(fields); expect(said.card, text).toBeNull(); expect(said.text).toContain(text); }
+    for (const [fields, text] of [[{ op: 'WITHDRAW' }, 'ainda não converte cripto em dinheiro'], [{ currency: 'USD' }, 'em reais (BRL)'], [{ method: 'CARD' }, 'com PIX'], [{ asset: 'ETH' }, 'só USDC'], [{ asset: 'BRS' }, 'só USDC'], [{ network: 'ARBITRUM' }, 'Base ou na Solana']] as const) { const said = answer(fields); expect(said.card, text).toBeNull(); expect(said.text).toContain(text); }
     expect(answer({}, [], 'SIGNED_OUT')).toMatchObject({ card: null, text: 'Entre na sua conta FloFi para adicionar fundos.' }); expect(answer({}, [], 'OFF').card).toBeNull();
   });
   it('a stored card is read back only when every part of it is known', () => {

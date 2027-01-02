@@ -8,7 +8,9 @@
  * Closed codes: RAMP_NOT_ENABLED (no provider is configured, or 0053 is not applied), ACCOUNT_SESSION_REQUIRED, ACCOUNT_SESSION_CHANGED, RAMP_RATE_LIMITED, and those of `ramp/service.ts` and `ramp/pg-store.ts`.
  */
 import { headers } from 'next/headers';
+import { after } from 'next/server';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
+import { isLegacyWallet } from '../accounts/account-model';
 import { assertAccountScope } from '../accounts/account-scope';
 import { privyBrowserConfig } from '../accounts/privy-server';
 import { fixedWindow } from '../platform';
@@ -38,7 +40,11 @@ async function signedIn(kind: keyof typeof LIMITS, scope: unknown): Promise<{ re
   if (!await store.installed()) fail('RAMP_NOT_ENABLED');
   if (!await fixedWindow(db, tenantId).allow(`ramp:${kind}:${session.accountId}`, limit, seconds, new Date())) fail('RAMP_RATE_LIMITED');
   const service = createRampService({ store, ramps, reader: reader ??= deploymentDeliveries(process.env), now: () => new Date(), log: (event, fields) => console.info(JSON.stringify({ event, ...fields })) });
-  return { service, accountId: session.accountId, wallets: () => host.store.walletAddresses(session.accountId) };
+  return { service, accountId: session.accountId, wallets: async () => {
+    const [addresses, saved] = await Promise.all([host.store.walletAddresses(session.accountId), host.store.wallets(session.accountId)]), same = (namespace: string, address: string) => saved.find(wallet => (wallet.ecosystem === 'evm' ? 'eip155' : 'solana') === namespace && wallet.address === address);
+    // One that FloFi only keeps for export cannot use what it would receive.
+    return addresses.flatMap(({ namespace, address }) => { const wallet = same(namespace, address); return wallet && isLegacyWallet(wallet) ? [] : [{ namespace, address, label: wallet?.label ?? '' }]; });
+  } };
 }
 async function answer<T>(work: () => Promise<T>): Promise<Result<T>> {
   try { return { ok: true, value: await work() }; } catch (cause) { return { ok: false, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'RAMP_UNAVAILABLE' }; }
@@ -46,9 +52,16 @@ async function answer<T>(work: () => Promise<T>): Promise<Result<T>> {
 const operation = (id: unknown): string => typeof id === 'string' && OPERATION.test(id) ? id : fail('RAMP_OPERATION_NOT_FOUND');
 const word = (value: unknown, most: number): string => typeof value === 'string' && value.length > 0 && value.length <= most ? value : fail('RAMP_INPUT_INVALID');
 
-/** What can be bought here, where it can go, and the person's purchases. Looks on the network for what is due. */
+/**
+ * What can be bought here, where it can go, and the person's purchases. What is due is looked for on the network after the answer: the actions of a tab wait for one another, and a signature must never wait
+ * behind that.
+ */
 export async function rampOverview(scope?: string | null): Promise<Result<RampOverview>> {
-  return answer(async () => { const { service, accountId, wallets } = await signedIn('read', scope); return service.overview(accountId, await wallets(), privyBrowserConfig(process.env)?.appId ?? null); });
+  return answer(async () => {
+    const { service, accountId, wallets } = await signedIn('read', scope), overview = await service.overview(accountId, await wallets(), privyBrowserConfig(process.env)?.appId ?? null);
+    try { after(() => service.settle(accountId)); } catch { /* No request to outlive: the worker looks for it. */ }
+    return overview;
+  });
 }
 /** Writes a purchase down. `requestKey`: one for each press of the button, so that pressing it twice is one purchase. */
 export async function startRamp(requestKey: string, request: RampRequest, scope?: string | null): Promise<Result<RampView>> {

@@ -52,6 +52,8 @@ export function needsDone(next: TurnPart, before: TurnPart, contacts: TurnContac
   // "Ana now uses 0x…, send her 10 USDC": until the address is changed, on its card, the one that is saved is not where she is paid.
   if (asked?.area === 'RECIPIENTS') return asked.op === 'CHANGE_ADDRESS' ? pays(next, whom(asked.ref ?? asked.label, contacts), contacts) : (asked.op === 'SAVE' || asked.op === 'RENAME') && Boolean(asked.label) && pays(next, whom(asked.label, contacts), contacts);
   if (asked?.area === 'PLANS') return (asked.op === 'OPEN' || asked.op === 'PREPARE' || asked.op === 'NEW') && (plans(next) || places(next) || onCanvas(next) || repeats(next));
+  // "Buy USDC with a card and put it in Aave": where there is no purchase, the step would be about other funds than the ones they meant.
+  if (asked?.area === 'FUNDS') return asked.op === 'ADD' && (plans(next) || places(next));
   if (asked?.area === 'WALLETS') return (asked.op === 'SELECT' || asked.op === 'CONNECT') && (plans(next) || places(next) || receives(next));
   return (plans(before) && before.result.intent !== null || places(before)) && (onCanvas(next) || repeats(next));
 }

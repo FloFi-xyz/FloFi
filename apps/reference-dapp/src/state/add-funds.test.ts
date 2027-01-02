@@ -23,8 +23,8 @@ beforeEach(() => { f.calls = []; f.codes = {}; f.rows = [view()]; });
 
 describe('typed money', () => {
   it('is read as the page’s language writes it, and never as the other one’s', () => {
-    for (const [text, language, amount] of [['500', 'PT', '500'], ['1.000', 'PT', '1000'], ['1.000,50', 'PT', '1000.50'], ['R$ 50,5', 'PT', '50.50'], ['1,000.50', 'EN', '1000.50'], ['0500', 'PT', '500']] as const) expect(typedMoney(text, language), text).toBe(amount);
-    for (const [text, language] of [['1,000', 'PT'], ['1.000', 'EN'], ['0', 'PT'], ['0,00', 'PT'], ['-5', 'PT'], ['1.00', 'PT'], ['5e3', 'PT'], ['', 'PT'], ['1,2,3', 'PT']] as const) expect(typedMoney(text, language), text).toBeNull();
+    for (const [text, language, amount] of [['500', 'PT', '500'], ['1.000', 'PT', '1000'], ['1.000,50', 'PT', '1000.50'], ['R$ 50,5', 'PT', '50.50'], ['1,000.50', 'EN', '1000.50'], ['0500', 'PT', '500'], ['10.50', 'PT', '10.50'], ['10,5', 'EN', '10.50']] as const) expect(typedMoney(text, language), text).toBe(amount);
+    for (const [text, language] of [['1,000', 'PT'], ['1.000', 'EN'], ['0', 'PT'], ['0,00', 'PT'], ['-5', 'PT'], ['1.00.', 'PT'], ['5e3', 'PT'], ['', 'PT'], ['1,2,3', 'PT']] as const) expect(typedMoney(text, language), text).toBeNull();
     expect(typedMoney(shownMoney('1000.50', 'PT'), 'PT')).toBe('1000.50');
   });
 });
@@ -49,9 +49,10 @@ describe('following it', () => {
     f.calls = []; await followPurchases(ramp({ status: async () => ({ signal: 'PAID', transaction: null }) }), [waiting], 'scope'); expect(names()).toEqual(['report', 'read']);
     f.calls = []; await followPurchases(ramp({ status: async () => { throw new Error('down'); } }), [waiting], 'scope'); expect(names()).toEqual(['read']);
   });
-  it('says that funds arrived once, and only when the server found them', async () => {
-    f.rows = [view({ state: 'PAID', reference: 'ses-1' })]; expect((await followPurchases(ramp({ status: async () => ({ signal: 'PAID', transaction: '0xabc' }) }), [waiting], 'scope')).arrived).toBeNull();
-    f.rows = [view({ state: 'DELIVERED', reference: 'ses-1', received: '88000000' })]; const first = await followPurchases(null, [waiting], 'scope'); expect(first.arrived).toMatchObject({ received: '88000000' }); expect((await followPurchases(null, first.overview.operations, 'scope')).arrived).toBeNull();
+  it('knows that funds arrived once, whoever read it, and only when the server found them', () => {
+    const known = (over: Partial<RampView>) => learnRamps('scope', { overview: { providers: [], appId: null, wallets: [], operations: [view({ reference: 'ses-1', ...over })] } });
+    known({ state: 'DELIVERED' }); expect(ramps('scope').arrived).toBeNull(); known({ state: 'AWAITING_PAYMENT' }); known({ state: 'PAID' }); expect(ramps('scope').arrived).toBeNull();
+    known({ state: 'DELIVERED', received: '88000000' }); expect(ramps('scope').arrived).toMatchObject({ received: '88000000' }); learnRamps('scope', { arrived: null }); known({ state: 'DELIVERED' }); expect(ramps('scope').arrived).toBeNull(); expect(ramps('another').overview).toBeNull();
   });
   it('asks again about one that ended unpaid only when told to, and not for ever', async () => {
     vi.useFakeTimers(); vi.setSystemTime(Date.parse('2027-01-03T12:00:00Z')); const status = vi.fn(async () => ({ signal: 'PAID' as const, transaction: null })), ended = [view({ state: 'EXPIRED', reference: 'ses-1' }), view({ id: 'c', state: 'CANCELLED', reference: 'ses-2' }), view({ id: 'n', state: 'CANCELLED' }), view({ id: 'f', state: 'FAILED', reference: 'ses-3' }), view({ id: 'p', state: 'PAID', code: 'RAMP_DELIVERY_NOT_SEEN', reference: 'ses-4' })];

@@ -18,9 +18,9 @@ export type FundsAsk = { readonly area: 'FUNDS'; readonly op: (typeof FUNDS_DIRE
 export type FundsCard = { readonly kind: 'FUNDS'; readonly amount: string | null; readonly routeId: string | null };
 export const FUNDS_AMOUNT = /^(?!0+(?:\.0+)?$)\d{1,9}(?:\.\d{1,2})?$/;
 
-/** Whether the person wrote this amount, in figures or in words. */
+/** Whether the person wrote this amount, in figures or in words, in this request or the message before it. An older figure was about something else. */
 export const fundsAmountSaid = (amount: string, words: readonly string[]): boolean => { const wanted = canonicalDecimal(amount);
-  return words.some(text => (text.match(/\d(?:[\d.,]*\d)?/g) ?? []).some(token => amountReadings(token).includes(wanted)) || spokenNumbers(text).some(number => !number.percent && number.value === wanted)); };
+  return words.slice(-2).some(text => (text.match(/\d(?:[\d.,]*\d)?(?!\s*%)/g) ?? []).some(token => amountReadings(token).includes(wanted)) || spokenNumbers(text).some(number => !number.percent && number.value === wanted)); };
 
 export const FUNDS_RECALL = 'Flofi showed the user a button to add funds with money. Nothing was paid and nothing has arrived yet.';
 export type FundsAnswer = { readonly card: FundsCard; readonly text: string } | { readonly card: null; readonly text: string };
@@ -30,7 +30,7 @@ export function answerFunds(asked: FundsAsk, { state, words, providers }: { read
   if (state === 'OFF') return no('Adding funds isn’t available here yet.', 'Adicionar fundos ainda não está disponível aqui.');
   const choice = rampChoice({ direction: asked.op === 'WITHDRAW' ? 'OFF' : 'ON', fiat: asked.currency ?? null, method: asked.method ?? null, symbol: asked.asset?.toUpperCase() ?? null, network: asked.network ?? null }, providers);
   if ('missing' in choice) switch (choice.missing) {
-    case 'DIRECTION': return no('FloFi can’t turn crypto into reais yet.', 'A FloFi ainda não converte cripto em reais.');
+    case 'DIRECTION': return no('FloFi can’t turn crypto into money yet.', 'A FloFi ainda não converte cripto em dinheiro.');
     case 'FIAT': return no('You can add funds only with reais (BRL).', 'Só dá para adicionar fundos em reais (BRL).');
     case 'METHOD': return no('You can add funds only with PIX.', 'Só dá para adicionar fundos com PIX.');
     case 'ASSET': return no('With PIX you can buy only USDC.', 'Com PIX dá para comprar só USDC.');

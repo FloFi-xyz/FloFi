@@ -749,17 +749,20 @@ export const amountQuote = (g: Grounding, value: string | null): string | null =
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: "$100 of my ETH", "100 dollars of ETH" and "a hundred dollars" are money, never a hundred ETH: a number the person wrote only
  * as money (a currency's sign or name beside it, or in the words quoted for it) is no amount of a token that is not that money. FloFi quotes a fixed input and
- * converts nothing by itself, so the amount is asked.
+ * converts nothing by itself, so the amount is asked. A stablecoin is its own money alone: "$500" may be 500 USDC, and "500 reais" never is (BUILD-FLOFI-UNIVERSAL-ONRAMP-001).
  */
 function moneyNotTokens(g: Grounding, value: string): boolean {
   if (!g.spends || !typedTurn(g)) return false;
   const found = g.spendsOn && g.spendsOn !== 'OTHER' ? lookupAsset(networkOfCopilot(g.spendsOn).key, g.spends) : null;
-  if (found?.kind === 'FOUND' && found.identity.address && canonicalStablecoin(found.identity.chain, found.identity.address, found.identity.decimals)) return false;
-  if (/(?:usd|eur|brl|brs)/i.test(found?.kind === 'FOUND' ? found.identity.symbol : g.spends)) return false;
+  const symbol = found?.kind === 'FOUND' ? found.identity.symbol : g.spends;
+  const own = found?.kind === 'FOUND' && found.identity.address && canonicalStablecoin(found.identity.chain, found.identity.address, found.identity.decimals) || /usd/i.test(symbol) ? 'USD' : /eur/i.test(symbol) ? 'EUR' : /brl|brs/i.test(symbol) ? 'BRL' : null;
+  /** Another money than the token's own. For one that is no money's, any is. */
+  const other = (currency: string | null): boolean => currency !== null && currency !== own, SIGN: Readonly<Record<string, string>> = { 'us$': 'USD', $: 'USD', 'r$': 'BRL', '€': 'EUR', '£': 'GBP' };
   const written = [...withoutIdentifiers(g.text).matchAll(/(us\$|r\$|[$€£])?\s*(?<![\p{L}\d.,])(\d(?:[\d.,]*\d)?)(?:\s*(\p{L}+))?/giu)].filter(match => amountReadings(match[2]!).includes(canonicalDecimal(value)));
-  if (written.length) return written.every(match => match[1] !== undefined || fiatReference(match[3]) !== null);
+  if (written.length) return written.every(match => other(match[1] !== undefined ? SIGN[match[1].toLowerCase()]! : fiatReference(match[3])));
   const said = g.typed?.amountSaid;
-  return said !== undefined && (/[$€£]/.test(said) || said.split(/[^\p{L}]+/u).some(word => fiatReference(word) !== null));
+  const sign = said === undefined ? undefined : /us\$|r\$|[$€£]/i.exec(said)?.[0];
+  return said !== undefined && (sign !== undefined && other(SIGN[sign.toLowerCase()]!) || said.split(/[^\p{L}]+/u).some(word => other(fiatReference(word))));
 }
 /**
  * BUILD-FLOFI-UFA-003: whether the message writes this figure as dollars alone: "$50 of SOL", "50 dólares de SOL com USDC". Then it is a value, also where the token it is paid with is a dollar one.
@@ -2201,7 +2204,9 @@ function writtenAssetsKept(action: CopilotAction, g: Grounding): CopilotAction {
     // Native ETH on a lending step has its own question (Aave takes WETH, which the wallet must hold).
     if (lending && typed && /^weth$/i.test(typed) && /^(?:eth|ether)$/i.test(written)) continue;
     // "50 dólares em ETH, pagando com USDC": the currency says how much, and the token they pay with is written too.
-    if (fiatReference(written)) { if (!typed || !symbolNamed(text, typed)) out = { ...out, [key]: written }; continue; }
+    // "Deposit 500 reais and put it in Aave": the money was the funding's, which another call of this answer is, and says nothing of what the step spends.
+    const currency = fiatReference(written);
+    if (currency) { if ((!typed || !symbolNamed(text, typed)) && !(g.beside ?? '').includes(`"currency":"${currency.toLowerCase()}"`)) out = { ...out, [key]: written }; continue; }
     if (network === null || network === 'OTHER') continue;
     const identity = (value: string) => { const found = lookupAsset(networkOfCopilot(network).key, value); return found?.kind === 'FOUND' ? found.identity.symbol : null; };
     const known = identity(written);

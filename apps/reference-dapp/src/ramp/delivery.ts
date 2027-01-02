@@ -3,7 +3,7 @@
  * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: finding a bought asset on the network. Read-only, over the endpoints this deployment already configures for the chain.
  *
  * A candidate is a transfer of exactly this asset into exactly this wallet, after the purchase was written down, as deep as FloFi asks of its own transactions (finalized on Solana), in a transaction the
- * wallet neither sent nor paid anything with: the output of the person's own swap is not a delivery. The provider's sending address and the exact amount are not known in advance. `fits` leaves out what
+ * wallet neither sent nor paid anything with: the output of the person's own swap is not a delivery. (What another wallet of theirs sends, an automation's for one, cannot be told from a stranger's.) The provider's sending address and the exact amount are not known in advance. `fits` leaves out what
  * cannot be this purchase (dust, or far more than was paid), and where two are left they are two: the caller decides nothing by guessing between them (`service.ts`).
  */
 import { EVM_NETWORKS, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
@@ -18,8 +18,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type EvmRead = (method: string, params: readonly unknown[]) => Promise<unknown>;
 /** `index`: which transfer of the transaction (its log on EVM, the credited token account on Solana). `position`: its block or slot. */
 export type Delivery = { readonly tx: string; readonly index: number; readonly amount: string; readonly position: number };
-/** `through`: the last block or slot that was read whole, for the next read to go on from. */
-export type DeliveryRead = { readonly found: readonly Delivery[]; readonly through: number };
+/** `through`: the last block or slot that is sure to have been read, for the next read to go on from. `whole`: there is nothing later that this read left out. */
+export type DeliveryRead = { readonly found: readonly Delivery[]; readonly through: number; readonly whole: boolean };
 export type DeliveryWatch = { readonly wallet: string; /** The first block or slot that may hold it. */ readonly from: number;
   /** Whether an amount, in the asset's smallest units, can be this purchase, or its transaction is the one the provider named. Nothing else is looked into. */ readonly fits: (units: bigint, tx: string) => boolean };
 export type DeliveryReader = {
@@ -34,15 +34,18 @@ const invalid = (): never => { throw new Error('RAMP_NETWORK_ANSWER_INVALID'); }
 const quantity = (value: unknown): number => { const n = typeof value === 'string' && /^0x[0-9a-fA-F]{1,13}$/.test(value) ? Number(BigInt(value)) : NaN; return Number.isSafeInteger(n) ? n : invalid(); };
 const tag = (block: number) => `0x${block.toString(16)}`, topic = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : invalid();
-/** Blocks asked for at once (fewer where a provider takes fewer), and how many such questions one read makes: the rest is read the next time. */
-const WINDOW = 2_000, LEAST_WINDOW = 10, QUESTIONS = 16;
+/**
+ * Blocks asked for at once (fewer where a provider takes fewer), and how many such questions one read makes: the rest is read the next time. With a candidate in hand it goes on for longer, because one is
+ * the only one only if everything after it was read. `RECENT`: the newest blocks are read and never counted as read, since a node behind the others answers that they hold nothing.
+ */
+const WINDOW = 2_000, LEAST_WINDOW = 10, QUESTIONS = 16, QUESTIONS_HOLDING = 64, RECENT = 60;
 
 export async function readEvmDeliveries(rpc: EvmRead, route: RampRoute, { wallet, from, fits }: DeliveryWatch): Promise<DeliveryRead> {
   const profile = EVM_NETWORKS.of(route.network);
   if (!profile) return invalid();
   const safe = quantity(await rpc('eth_blockNumber', [])) - profile.confirmations + 1, mine = topic(wallet), seen = new Map<string, Delivery[]>();
   let through = from - 1;
-  for (let at = from, asked = 0, width = WINDOW; at <= safe && asked < QUESTIONS; asked++) {
+  for (let at = from, asked = 0, width = WINDOW; at <= safe && asked < (seen.size ? QUESTIONS_HOLDING : QUESTIONS); asked++) {
     const to = Math.min(at + width - 1, safe);
     const logs = await rpc('eth_getLogs', [{ address: route.asset, fromBlock: tag(at), toBlock: tag(to), topics: [TRANSFER, null, mine] }]).catch((cause: unknown) => { if (logRangeRefused(cause) && to - at + 1 > LEAST_WINDOW) return null; throw cause; });
     if (logs === null) { width = Math.max(LEAST_WINDOW, Math.floor((to - at + 1) / 4)); continue; }
@@ -62,22 +65,32 @@ export async function readEvmDeliveries(rpc: EvmRead, route: RampRoute, { wallet
     // The wallet sent it, paid with a token in it, or asked for it through somebody who sends its operations: its own act, and no delivery.
     if (String(receipt.from).toLowerCase() !== wallet && !about(TRANSFER, 1) && !about(USER_OPERATION, 2)) found.push(...credits);
   }
-  return { found, through };
+  return { found, through: Math.min(through, safe - RECENT), whole: through >= safe };
 }
 
-/** Transactions listed at one read (the most the network gives), and how many of them are looked into: the rest is, the next time. */
-const SIGNATURES = 1_000, LOOKS = 12;
+/** Transactions listed at once (the most the network gives) and how many such lists, and how many of them are looked into: the rest is, the next time. With a candidate in hand more are. */
+const SIGNATURES = 1_000, LISTS = 5, LOOKS = 12, LOOKS_HOLDING = 48;
 export async function readSolanaDeliveries(rpc: SolanaRpc, route: RampRoute, { wallet, from, fits }: DeliveryWatch): Promise<DeliveryRead> {
   const { token, associatedToken } = JUPITER_SOLANA_MAINNET.programs, account = associatedTokenAddress(wallet, route.asset, token, associatedToken);
-  const list = await rpc('getSignaturesForAddress', [account, { limit: SIGNATURES, commitment: 'finalized' }]);
   const slotOf = (item: Record<string, unknown>): number => Number.isSafeInteger(item.slot) ? item.slot as number : invalid();
   // The oldest first, and on from there the next time.
-  const recent = (Array.isArray(list) ? list : invalid()).map(object).filter(item => slotOf(item) >= from && item.err === null).sort((a, b) => slotOf(a) - slotOf(b)), now = recent.slice(0, LOOKS), next = recent[LOOKS];
-  const found: Delivery[] = [], through = Math.max(from - 1, next ? slotOf(next) - 1 : recent.length ? slotOf(recent.at(-1)!) : 0);
-  for (const { signature, slot } of now) {
+  const listed: Record<string, unknown>[] = [];
+  for (let lists = 0, before: unknown; ; lists++) {
+    const list = await rpc('getSignaturesForAddress', [account, { limit: SIGNATURES, commitment: 'finalized', ...before === undefined ? {} : { before } }]), page = (Array.isArray(list) ? list : invalid()).map(object);
+    listed.push(...page);
+    if (page.length < SIGNATURES || slotOf(page.at(-1)!) < from) break;
+    // More than can be listed is not read at all: nothing of it is called whole.
+    if (lists + 1 >= LISTS) return invalid();
+    before = page.at(-1)!.signature;
+  }
+  const recent = listed.filter(item => slotOf(item) >= from && item.err === null).sort((a, b) => slotOf(a) - slotOf(b)), found: Delivery[] = [];
+  let at = 0;
+  for (; at < recent.length && at < (found.length ? LOOKS_HOLDING : LOOKS); at++) {
+    const { signature, slot } = recent[at]!;
     if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) return invalid();
     const value = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
-    if (value === null) continue;
+    // Listed, and this node does not have it yet: it may be the very one, so it is read again and nothing is passed over.
+    if (value === null) throw new Error('RAMP_TRANSACTION_UNREAD');
     const answer = object(value), meta = object(answer.meta), body = object(answer.transaction), keys = object(body.message).accountKeys;
     if (!Array.isArray(body.signatures) || body.signatures[0] !== signature || !Array.isArray(keys) || meta.err !== null) return invalid();
     // A transaction the wallet signed is its own.
@@ -90,7 +103,8 @@ export async function readSolanaDeliveries(rpc: SolanaRpc, route: RampRoute, { w
     const credited = (Array.isArray(meta.postTokenBalances) ? meta.postTokenBalances.map(object) : []).find(row => row.owner === wallet && row.mint === route.asset)?.accountIndex;
     found.push({ tx: signature, index: Number.isSafeInteger(credited) && (credited as number) >= 0 ? credited as number : invalid(), amount: amount.toString(), position: slot as number });
   }
-  return { found, through };
+  const next = recent[at];
+  return { found, through: Math.max(from - 1, next ? slotOf(next) - 1 : recent.length ? slotOf(recent.at(-1)!) : 0), whole: next === undefined };
 }
 
 const METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getLogs', 'eth_getTransactionReceipt']);

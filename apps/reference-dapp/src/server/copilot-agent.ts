@@ -76,6 +76,7 @@ import { marketProviders, type MarketProvider } from '../domain/market-provider'
 import { priceSourceLines } from './copilot-price-tool.ts';
 import { compactSchema } from './schema-compact.ts';
 import { telegramCapabilityNote } from './copilot-notification-tool.ts';
+import { enabledRamps } from '../ramp/config.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Schema = Record<string, unknown>;
@@ -122,6 +123,8 @@ export function agentBudget(env: Env): CopilotAgentBudget {
   }
   return out as CopilotAgentBudget;
 }
+/** Whether a provider of purchases with money is on in this deployment, for what a model is told (`funds`). Channels ask it here, which is all of the server they may reach. */
+export const copilotFundsOffered = (env: Env): boolean => enabledRamps(env).length > 0;
 /**
  * `FLOFI_COPILOT_AGENT=off` is the operator's break-glass: live turns go back to the interpreter (`interpretCopilotV2`). Default: the agent. The
  * switch is read without case, and the words sibling switches use (`disabled`, `false`, `0`) turn it off too: a break-glass must not fail on spelling.

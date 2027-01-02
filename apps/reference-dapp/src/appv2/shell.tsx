@@ -31,6 +31,7 @@ import { ChatStart } from './start';
 import { ProductTour } from './tour';
 import { WalletCard } from './wallet-card';
 import { AddFunds } from './add-funds';
+import { closeAddFunds } from '../state/add-funds';
 import { ConversationHistory } from './settings';
 import { beginAnew, noteActivity, rememberWorkflow, takeArriving, visitActive } from './visit-recovery';
 import { accountScopeOf, type LastWorkflow } from '../domain/last-workflow';
@@ -270,7 +271,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   // MASTER-003 P13: this shell outlives what is behind its drawer, so the drawer closes when that changes without it (the browser's Back, a plan restored).
   useEffect(() => { setDrawer(false); }, [view.area]);
   // Minha conta is over a page: when the page behind it changes (a record or a plan opened from it), it closes.
-  useEffect(() => { closeAccount(); }, [view.pathname, view.tab]);
+  useEffect(() => { closeAccount(); closeAddFunds(); }, [view.pathname, view.tab]);
   // A V2 link to a section of Minha conta (the way back from an execution record to the history, for one): opened, and the mark removed.
   useEffect(() => {
     if (window.location.hash !== '#history') return;
