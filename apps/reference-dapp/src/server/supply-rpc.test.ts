@@ -102,3 +102,50 @@ describe('P0 workflow execution: Aave reads are spaced start-to-start, not pause
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe('BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 (P02): the Aave client of a dedicated endpoint', () => {
+  /** Every start, and how many were on the wire at once, with an answer that takes 100 ms. */
+  function wire(status: (n: number) => number = () => 200) {
+    const starts: number[] = [], seen = { flying: 0, most: 0 };
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string; signal: AbortSignal }) => {
+      const { id } = JSON.parse(init.body) as { id: number }, n = starts.push(Date.now());
+      seen.flying++; seen.most = Math.max(seen.most, seen.flying);
+      try { await new Promise(resolve => setTimeout(resolve, 100)); init.signal.throwIfAborted(); return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: '0x1' }), { status: status(n) }); } finally { seen.flying--; }
+    });
+    return { starts, seen };
+  }
+  const reads = (rpc: ReturnType<typeof createSupplyReadRpc>, n: number) => Promise.all(Array.from({ length: n }, (_, i) => rpc('eth_call', [{ to: '0x1', data: `0x${i}` }, '0x1'])));
+  const timed = async (run: () => Promise<void>) => { vi.useFakeTimers({ now: 1_000 }); try { await run(); } finally { vi.useRealTimers(); } };
+  it('spaces the starts, with at most six on the wire; without the profile, one at a time', () => timed(async () => {
+    const dedicated = wire(), all = reads(createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 10, 6), 12);
+    await vi.advanceTimersByTimeAsync(2_000); await all;
+    expect(dedicated.seen.most).toBe(6); expect(dedicated.starts.slice(1).every((t, i) => t - dedicated.starts[i]! >= 10)).toBe(true);
+    const single = wire(), turn = reads(createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25), 4);
+    await vi.advanceTimersByTimeAsync(2_000); await turn; expect(single.seen.most).toBe(1);
+  }));
+  it('a throttled read holds back every later start for its backoff, is asked again, and a simulation that is throttled never is', () => timed(async () => {
+    const { starts } = wire(n => n === 1 ? 429 : 200), rpc = createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25, 2), all = reads(rpc, 4);
+    await vi.advanceTimersByTimeAsync(5_000); expect(await all).toEqual(['0x1', '0x1', '0x1', '0x1']);
+    expect(starts).toHaveLength(5); expect(starts[2]! - starts[0]!).toBeGreaterThanOrEqual(600);
+    const again = wire(() => 429), simulated = createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25, 2)('eth_simulateV1', []).catch((cause: Error) => cause.message);
+    await vi.advanceTimersByTimeAsync(5_000); expect(await simulated).toBe('SUPPLY_SIMULATION_UNAVAILABLE'); expect(again.starts).toHaveLength(1);
+  }));
+  it.each([['a page that is not JSON', () => new Response('error code: 1015', { status: 429 })],
+    ...[-32005, -32007, -32011, -32016, 429].map(code => [`code ${code} with HTTP 200`, () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code, message: 'slow down' } }))] as const),
+    ['its words', () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'Too many requests' } }))]] as const)('a rate limit said by %s is asked again, never an invalid answer', (_, limited) => timed(async () => {
+    let asked = 0; vi.stubGlobal('fetch', async () => ++asked === 1 ? limited() : new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1' })));
+    const read = createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25, 6)('eth_gasPrice', []); await vi.advanceTimersByTimeAsync(2_000); expect(await read).toBe('0x1'); expect(asked).toBe(2);
+  }));
+  it('a caller that leaves during a throttled pause hands its turn on: the live read behind it is still sent', () => timed(async () => {
+    const { starts } = wire(n => n <= 2 ? 429 : 200), rpc = createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25, 2) as (method: string, params: readonly unknown[], context?: { signal: AbortSignal }) => Promise<unknown>, gone = new AbortController();
+    const left = Promise.allSettled(Array.from({ length: 4 }, () => rpc('eth_call', [], { signal: gone.signal }))); let live: unknown; void rpc('eth_gasPrice', []).then(value => { live = value; });
+    await vi.advanceTimersByTimeAsync(300); gone.abort(); await vi.advanceTimersByTimeAsync(5_000); await left;
+    expect(live).toBe('0x1'); expect(starts).toHaveLength(3);
+  }));
+  it('a caller that leaves drops its waiting reads and never blocks another\'s', () => timed(async () => {
+    const { starts } = wire(), rpc = createSupplyReadRpc(false, AAVE_V3_ETHEREUM_SEPOLIA, undefined, 25, 2) as (method: string, params: readonly unknown[], context?: { signal: AbortSignal }) => Promise<unknown>, gone = new AbortController();
+    const left = Promise.allSettled(Array.from({ length: 6 }, () => rpc('eth_call', [], { signal: gone.signal }))), stays = rpc('eth_gasPrice', []);
+    await vi.advanceTimersByTimeAsync(30); gone.abort(); await vi.advanceTimersByTimeAsync(2_000);
+    expect((await left).every(result => result.status === 'rejected' && (result.reason as Error).message === 'RPC_READ_ABANDONED')).toBe(true); expect(await stays).toBe('0x1'); expect(starts).toHaveLength(3);
+  }));
+});

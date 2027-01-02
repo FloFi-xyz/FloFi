@@ -2,7 +2,7 @@
 /** Observations only. This module cannot submit, retry, reconcile or recover an execution. */
 import { EXECUTION_EXPLANATIONS, executionOutcome } from './execution-explanation';
 import { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
-import { financialAttemptState } from './financial-run-status';
+import { financialAttemptState, refusedUnsent } from './financial-run-status';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { CROSSCHAIN_ROUTER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, solanaSwapRuntime } from '@defi-workflow-engine/action-registry';
 import { isPristineDraft, type Workflow } from './initial-workflow';
@@ -307,7 +307,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       for (const step of calls) {
         const a = attempts.filter(x => x.step === step).at(-1), gas = a?.ecosystem === 'EVM' ? nativeAmount(chain, a.receipt?.gasCostWei)
           : a?.ecosystem === 'SOLANA' ? simulationAmount(a.feeLamports, 9, 'SOL') : null;
-        add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : step === 'UNWRAP' ? `Unwrap ${r.review.route.inputToken.symbol} to ETH` : 'Bridge deposit', chain, financialAttemptState(a),
+        add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : step === 'UNWRAP' ? `Unwrap ${r.review.route.inputToken.symbol} to ETH` : 'Bridge deposit', chain, refusedUnsent(a) ? 'NOT_SUBMITTED' : financialAttemptState(a),
           a?.ecosystem === 'EVM' ? a.replacementHash ?? a.transactionHash : a?.transactionHash ?? null, Boolean(a?.reconciled), step === 'APPROVAL', gas);
         notSubmittedReason(operations.at(-1)!, a);
         if (step === 'DEPOSIT' && r.source?.final === false) operations.at(-1)!.label = 'Source transaction confirmed · awaiting source finality';

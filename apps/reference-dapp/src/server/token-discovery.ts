@@ -192,6 +192,7 @@ async function discoverEvm(network: PortfolioNetwork, id: IndexedNetwork, owner:
     ({ networkId: network.id, status: gap ? 'PARTIAL' : 'COMPLETE', code: gap, observedAt: now().toISOString(), tokens });
   const limited = listed.more || selected.length < listed.addresses.length ? 'DISCOVERY_TOKEN_LIMIT' : null;
   if (!selected.length) return done([], limited);
+  // The snapshot's own client, which already knows that this endpoint answers for this network (`endpoint-memory.ts`): a check that is asked only when that is not fresh.
   const rpc = scopedRpc(portfolioEvmRpc(id, 'live', env, seams.wallet), signal);
   if (await rpc('eth_chainId', []).then(value => typeof value !== 'string' || !BALANCE.test(value) || BigInt(value) !== BigInt(network.chainId!))) throw new Error('WRONG_PROVIDER_CHAIN');
   const block = await rpc('eth_blockNumber', []);

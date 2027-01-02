@@ -441,8 +441,8 @@ const LABEL_BEFORE = /(?:\b(?:option|opcao|step|passo|etapa|number|numero|item|c
  * (NOT_AN_AMOUNT) and a number labelled as something else (LABEL_BEFORE). Number words the engine reads ("ten USDC") count too, unless `words` is false:
  * "vinte e cinco usdc" ends in one it reads, and it is not five.
  */
-function writtenAmounts(text: string, words = true): string[] {
-  const clean = withoutIdentifiers(text).replace(/\b\d{1,2}:\d{2}\b/g, ' ');
+function writtenAmounts(text: string, words = true, offered = ''): string[] {
+  const clean = withoutStepNumbers(withoutIdentifiers(text), offered).replace(/\b\d{1,2}:\d{2}\b/g, ' ');
   const folded = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const out = new Set<string>(words ? wordAmounts(clean).map(reading => reading.value) : []);
   for (const match of folded.matchAll(/(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?![.,]?\d)(?!\s*(?:%|por\s*cento|percent))(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
@@ -451,6 +451,29 @@ function writtenAmounts(text: string, words = true): string[] {
     for (const value of amountReadings(match[1]!)) out.add(value);
   }
   return [...out];
+}
+/**
+ * KAN-158: numbers that say which steps are meant: "steps 1 to 4", "passos 1, 2 e 3", "as 4 primeiras etapas". FloFi itself offers "build only steps 1 to 4 for now", and the answer was read as the amounts
+ * 1 and 4. After a plural only ("change step 2 to 10" is an amount), and never a figure with its token ("steps 1 and 2, 10 USDC"). `offered`: what FloFi last said: a range it numbered there may be answered
+ * without the word ("1 a 4").
+ */
+const STEP_WORDS = String.raw`(?:steps|passos|etapas)`, TO = String.raw`(?:[-\u2013\u2014]|to|through|ao?|at[e\u00e9](?:\s+[ao])?|\u00e0)`, NUMBER = String.raw`\d{1,2}[\u00ba\u00aa\u00b0]?`;
+const STEP_RANGE = new RegExp(String.raw`(?<![\p{L}\d.,])(?<!(?<!\b(?:from|d[oae])\s+)(?:step|passo|etapa)\s+)(\d{1,2})[\u00ba\u00aa\u00b0]?\s*${TO}\s*(\d{1,2})[\u00ba\u00aa\u00b0]?(?![.,]?\d)(?!\s*%)(\s*\p{L}[\p{L}\d]*)?`, 'giu');
+const STEP_LIST = new RegExp(String.raw`(?<![\p{L}\d])(${STEP_WORDS}\s+)(${NUMBER}(?:\s*${TO}\s*${NUMBER}|(?:\s*,\s*${NUMBER})*(?:\s*,?\s*(?:e|and|&)\s*${NUMBER})?))(?![.,]?\d)(?!\s*[%$\u20ac\u00a3])(\s*\p{L}[\p{L}\d]*)?`, 'giu');
+const FROM_STEP = new RegExp(String.raw`(?<![\p{L}\d])((?:from|d[oae])\s+(?:step|passo|etapa)\s+)${NUMBER}\s*${TO}\s*(?:(?:step|passo|etapa)\s+)?${NUMBER}(?![.,]?\d)(?!\s*[%$\u20ac\u00a3])(\s*\p{L}[\p{L}\d]*)?`, 'giu');
+const FIRST_STEPS = new RegExp(String.raw`(?<![\p{L}\d.,])\d{1,2}(?=\s+(?:primeir[ao]s|[u\u00fa]ltim[ao]s)\s+${STEP_WORDS})`, 'giu');
+function withoutStepNumbers(text: string, offered: string): string {
+  const shouted = text === text.toUpperCase(), token = (word: string | undefined) => word !== undefined && (!shouted && unitWord(word.trim()) || GLUED_NAMES.has(word.trim().toLowerCase()));
+  const numbered = new Set([...offered.matchAll(STEP_LIST)].flatMap(match => [...match[2]!.matchAll(STEP_RANGE)].map(range => `${Number(range[1])}-${Number(range[2])}`)));
+  return text.replace(FROM_STEP, (all: string, from: string, after?: string) => token(after) ? all : `${from} ${after ?? ''}`).replace(STEP_LIST, (all: string, word: string, list: string, after?: string) => {
+    // Steps are named in order. A comma alone goes on only to the next one: "steps 1, 2, 10 each" names two.
+    const numbers = [...list.matchAll(/\d{1,2}/g)], ranged = numbers.length === 2 && !/,|\b(?:e|and)\b|&/i.test(list), joined = /(?:\b(?:e|and)\b|&)\s*\d{1,2}[\u00ba\u00aa\u00b0]?$/i.test(list);
+    let named = numbers.findIndex((number, i) => i > 0 && (Number(number[0]) <= Number(numbers[i - 1]![0]) || !ranged && !(joined && i === numbers.length - 1) && Number(number[0]) !== Number(numbers[i - 1]![0]) + 1));
+    if (named < 0) named = numbers.length;
+    // The last one has its token: it is the amount, and the ones before it are still steps.
+    if (named === numbers.length && token(after)) named--;
+    return named === numbers.length ? `${word} ${after ?? ''}` : named ? `${word} ${list.slice(numbers[named]!.index)}${after ?? ''}` : all;
+  }).replace(FIRST_STEPS, ' ').replace(STEP_RANGE, (all: string, from: string, to: string, after?: string) => numbered.has(`${Number(from)}-${Number(to)}`) && !token(after) ? ` ${after ?? ''}` : all);
 }
 /** Whether a message writes an amount in digits. */
 export const writesAmount = (text: string): boolean => writtenAmounts(text, false).length > 0;
@@ -482,7 +505,8 @@ const GLUED_NAMES = new Set(['usdc', 'usdt', 'eth', 'weth', 'sol', 'wsol', 'btc'
 const gluedIdentifier = (word: string) => { const lower = word.toLowerCase(); return GLUED_NAMES.has(lower) || (lower.endsWith('v') && GLUED_NAMES.has(lower.slice(0, -1))); };
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
-  const clean = withoutIdentifiers(text).replace(/0x[0-9a-f]*/gi, ' ');
+  // Nor are the numbers of the steps they name: "steps 1 to 4" vouches for no amount of 4.
+  const clean = withoutStepNumbers(withoutIdentifiers(text), '').replace(/0x[0-9a-f]*/gi, ' ');
   const out: Reading[] = [...wordAmounts(clean)];
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
@@ -710,10 +734,10 @@ type Quoted = { readonly kind: 'READ' } | { readonly kind: 'DIFFERS'; readonly w
 function quotedAmount(g: Grounding, value: string): Quoted {
   const quote = g.typed?.amountSaid;
   if (!quote || !typedTurn(g)) return null;
-  if (!quotedIn(g.text, quote) && (writtenAmounts(g.text, false).length || !quotedIn(userWords(g), quote))) return null;
+  if (!quotedIn(g.text, quote) && (writtenAmounts(g.text, false, g.offered).length || !quotedIn(userWords(g), quote))) return null;
   // Words with no figure of their own do not vouch for a slip of one the request writes ("bridge 10 USDC" read as 100), unless that figure is another step's.
   const wanted = canonicalDecimal(value), others = new Set((g.peers ?? []).flatMap(peer => peer.type !== 'LIQUIDITY' && peer.amount !== null ? [canonicalDecimal(peer.amount)] : []));
-  const differs = quoteDiffers(quote, value, g.spends ?? null) ?? (/\d/.test(quote) ? null : writtenAmounts(g.text, false).find(written => slipOf(written, wanted) && !others.has(written)) ?? null);
+  const differs = quoteDiffers(quote, value, g.spends ?? null) ?? (/\d/.test(quote) ? null : writtenAmounts(g.text, false, g.offered).find(written => slipOf(written, wanted) && !others.has(written)) ?? null);
   return differs === null ? { kind: 'READ' } : { kind: 'DIFFERS', written: differs };
 }
 /**
@@ -790,7 +814,7 @@ function amountOf(value: string | null, g: Grounding, subject: Subject, field: C
   if (value !== null && !quoted && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value)) {
     // In a request of several steps "half" is said of one of them: arithmetic there needs the words quoted for the step.
     const computed = (base: string, asked?: string) => !g.requestNetworks && derivedAmount(base, value, asked);
-    const written = writtenAmounts(g.text, false);
+    const written = writtenAmounts(g.text, false, g.offered);
     if (written.length && !computed(g.text) && !(g.newestAmounts && groundedAmount(g.newestAmounts, value) && writtenAsAnother(g.newestAmounts, value) === null)) return ask(['amount'], m.amountDiffers(written, value), [...written, value]);
     if (!groundedAmount(userWords(g), value) && !computed(userWords(g), g.text)) return ask(['amount'], m.amountNotFound(value));
   }

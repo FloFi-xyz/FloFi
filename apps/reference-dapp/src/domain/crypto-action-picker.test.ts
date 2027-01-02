@@ -9,6 +9,7 @@ import { createUniversalBridgeFromInput } from './universal-bridge-authoring';
 import { classifyWalletEnvironment } from '../wallet/environment';
 import { registerNetworkCatalog, resetNetworkCatalogs } from './asset-catalogs';
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 // BUILD-RH-002: a Robinhood Chain pool pairs USDG with a Stock Token, which only the official catalog resolves (the committed capture).
 beforeAll(() => registerNetworkCatalog(officialCatalog()));
@@ -85,7 +86,7 @@ describe('one network per crypto action', () => {
     // BUILD AAVE-V3-EXPANSION-001: each mainnet market lists every registered reserve, its original verified USDC first.
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): the Aave markets are the EVM profiles; Solana adds one profile per protocol after them.
     const mainnet = cryptoNetworks(action, 'mainnet');
-    expect(mainnet.filter(profile => profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.tokens.length, profile.tokens[0]])).toEqual([['Base', 15, 'USDC'], ['Arbitrum One', 20, 'USDC'], ['Ethereum', 67, 'USDC']]);
+    expect(mainnet.filter(profile => profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.tokens.length, profile.tokens[0]])).toEqual([['Base', 15, 'USDC'], ['Arbitrum One', 20, 'USDC'], ['Ethereum', 67, 'USDC'], ...whereAvalanche(['Avalanche', 18, 'USDC'])]);
     expect(mainnet.filter(profile => !profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.provider, profile.protocol])).toEqual([['Solana', 'Kamino Lend', 'kamino-lend'], ['Solana', 'Jupiter Lend', 'jupiter-lend']]);
     expect(mainnet.filter(profile => profile.chain.startsWith('eip155:')).every(profile => profile.provider === 'Aave V3' && !('protocol' in profile))).toBe(true);
     expect(cryptoNetworks(action, 'mainnet').find(profile => profile.network === 'Base')?.tokens).toEqual(expect.arrayContaining(['WETH', 'cbBTC', 'GHO', 'USDbC']));
@@ -123,7 +124,7 @@ describe('one network per crypto action', () => {
     expect(reverse.from).toBe('USDT'); expect(reverse.to).toBe('SOL'); expect(reverse.network).toBe('Solana');
   });
   it('advertises registered Arbitrum swaps without advertising unsupported pool adapters and pairs', () => {
-    expect(cryptoNetworks('swap', 'mainnet').map(profile => profile.network)).toEqual(['Base', 'Solana', 'Robinhood Chain', 'Arbitrum One', 'Ethereum']);
+    expect(cryptoNetworks('swap', 'mainnet').map(profile => profile.network)).toEqual(['Base', 'Solana', 'Robinhood Chain', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')]);
     // BUILD-RH-002: Robinhood Chain pools (official catalog pairs) join Base on mainnet. BUILD-SOLANA-MAINNET-001 (intentional change): Orca Whirlpools
     // SOL/USDC 0.30% on Solana mainnet-beta joins them; it is the one verified pair there.
     expect(cryptoNetworks('pool', 'mainnet').map(profile => profile.network)).toEqual(['Base', 'Solana', 'Robinhood Chain', 'Arbitrum One', 'Ethereum']);

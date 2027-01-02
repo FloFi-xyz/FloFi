@@ -7,6 +7,7 @@ import { apy, balance } from './expression.test-harness.ts';
 import { guardianPreset, type Guardian } from './guardian.ts';
 import { automationLogger } from './log.ts';
 import { automationWorkRuntime } from './runtime.ts';
+import { AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
 
 const doubles = vi.hoisted(() => ({ portfolio: vi.fn(), byId: vi.fn(), envs: [] as unknown[], broken: false }));
 vi.mock('../server/portfolio-service.ts', () => ({ readPortfolioSnapshot: doubles.portfolio }));
@@ -21,6 +22,8 @@ const runtime = (env: Record<string, string>, seams = {}) => work(env, seams).co
 const codes = async (env: Record<string, string>) => [...(await runtime(env).observe({ owner: OWNER_A, predicates: [apy('a', 'LT', '4'), balance('b', 'GT', '1')], now })).values()].map(r => r.ok ? r.value : r.code);
 beforeEach(() => { doubles.portfolio.mockReset().mockResolvedValue({ ok: false, code: 'PORTFOLIO_BUSY' }); doubles.byId.mockReset().mockResolvedValue({ markets: [], total: 0, sources: [], observedAt: now.toISOString() }); doubles.envs.length = 0; doubles.broken = false; });
 
+/** BUILD-FLOFI-AVALANCHE-001: rules and Guardians leave Avalanche out of what they read, where the build registers it. */
+const WITHOUT = AVALANCHE_REGISTERED ? { without: ['avalanche'] } : {};
 describe('the condition readings of a deployment', () => {
   it('offers yields and the owner\'s wallet, and a TVL change only with a provider that has history', () => {
     const offered = (env: Record<string, string>) => [...runtime(env).metrics()];
@@ -34,7 +37,7 @@ describe('the condition readings of a deployment', () => {
     expect(doubles.envs).toEqual([]);
     expect(await codes(env)).toEqual(['YIELD_SOURCE_UNAVAILABLE', 'PORTFOLIO_BUSY']);
     // Nobody waits at a page for the worker's checks, so they wait longer for a slot than a page does.
-    expect(doubles.portfolio.mock.calls).toEqual([[{ wallets: [{ namespace: 'eip155', address: OWNER_A.address, verified: true, origin: 'ACCOUNT' }], env, seams: { slotWaitMs: 15_000 } }]]);
+    expect(doubles.portfolio.mock.calls).toEqual([[{ wallets: [{ namespace: 'eip155', address: OWNER_A.address, verified: true, origin: 'ACCOUNT' }], env, ...WITHOUT, seams: { slotWaitMs: 15_000 } }]]);
     expect(doubles.envs).toEqual([env]);
     // One observer per environment, so every rule of the process shares its reads; a test's own sources never enter it.
     expect(runtime(env)).toBe(watch);
@@ -49,7 +52,7 @@ describe('the condition readings of a deployment', () => {
     expect(await guard(work(alone))).toEqual({ scan: 'UNAVAILABLE', code: 'PORTFOLIO_BUSY', busy: true, targets: [] });
     // At a page its owner is waiting: the reader's own few seconds.
     await guard(work(page, {}, null));
-    expect(doubles.portfolio.mock.calls).toEqual([[{ wallets, env: alone, parts: 'POSITIONS', seams: { slotWaitMs: 15_000 } }], [{ wallets, env: page, parts: 'POSITIONS' }]]);
+    expect(doubles.portfolio.mock.calls).toEqual([[{ wallets, env: alone, parts: 'POSITIONS', ...WITHOUT, seams: { slotWaitMs: 15_000 } }], [{ wallets, env: page, parts: 'POSITIONS', ...WITHOUT }]]);
     const at = now.toISOString(), coverage = { networks: [], protocols: [{ wallet: 0, network: 'base', protocol: 'Aave V3', status: 'COMPLETE', observedAt: at }] };
     doubles.portfolio.mockReset().mockResolvedValue({ ok: true, snapshot: { observedAt: at, wallets, rows: [], risk: [], coverage, mocked: false } });
     const rt = work(both), [, seen] = await Promise.all([rt.conditions!.observe({ owner: OWNER_A, predicates: [balance('b', 'GT', '1')], now }), guard(rt)]);

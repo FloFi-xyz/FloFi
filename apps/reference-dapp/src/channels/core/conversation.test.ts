@@ -10,6 +10,7 @@ import type { Command } from '../../domain/commands';
 import { act, intent } from '../../domain/copilot-session.test-harness';
 import type { CopilotRequestV2 } from '../../domain/copilot-conversation';
 import { decideTurn, freshState, parseState, type ChannelInterpreter, type ChannelState, type TurnContent, type TurnDecision } from './conversation.ts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const OWNER = '0x1111111111111111111111111111111111111111';
 const SUPPORT = 'support@flofi.test', PRIVACY = 'https://flofi.test/privacy';
@@ -131,7 +132,7 @@ describe('BUILD-CHANNELS-001 channel conversation', () => {
     ] });
     const asked = await c.say('Supply 100 USDC.');
     expect(asked).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_CLARIFICATION' });
-    expect(asked.replies.at(-1)!.choices.map(o => o.label)).toEqual(['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum']);
+    expect(asked.replies.at(-1)!.choices.map(o => o.label)).toEqual(['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')]);
     // "1" answers FloFi's own question deterministically (no model call), and FloFi then asks for the owner's public address.
     const address = await c.say('1');
     expect(address).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_CLARIFICATION' });

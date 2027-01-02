@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILD_ENTRY_SUGGESTIONS } from './build-entry';
 import { adjacentField, fieldAt, fieldSuggestions, fillField, nextPlaceholder, sessionOf, templateFields } from './build-entry-fields';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const template = (id: (typeof BUILD_ENTRY_SUGGESTIONS)[number]['id'], language: 'EN' | 'PT'): string => BUILD_ENTRY_SUGGESTIONS.find(item => item.id === id)!.template[language];
 /** Fills the part at `index` as the request field does (the text the person ends up with). */
@@ -89,7 +90,7 @@ describe('PR #254 follow-up: a suggestion\'s template is filled part by part ins
     expect(fieldSuggestions(swap, solanaParts, solanaParts[1]!)).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     // Earn yield and collateral use Aave's networks and reserves; liquidity its pool networks.
     const yieldSession = sessionOf('yield', 'EN'), yieldParts = templateFields(template('yield', 'EN'), yieldSession);
-    expect(fieldSuggestions(yieldSession, yieldParts, yieldParts[2]!)).toEqual(['Base', 'Arbitrum One', 'Ethereum']);
+    expect(fieldSuggestions(yieldSession, yieldParts, yieldParts[2]!)).toEqual(['Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')]);
     const pool = sessionOf('liquidity', 'PT'), poolParts = templateFields(template('liquidity', 'PT'), pool);
     expect(fieldSuggestions(pool, poolParts, poolParts[2]!)).toEqual(expect.arrayContaining(['Base', 'Ethereum', 'Solana']));
     // Multi-step: the bridge's destination is any other universal bridge network.

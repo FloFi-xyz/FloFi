@@ -1947,7 +1947,7 @@ describe('read-only questions, the current simulation and the conversation langu
     let chat = await say('Quanto vou receber?');
     expect(flofi(chat).text).toBe('Etapa 1 (Trocar 100 USDC): cerca de 0,025 WETH, no mínimo 0,024875 WETH.');
     chat = await say('What are the fees?');
-    expect(flofi(chat).text).toBe('The current simulation lists no cost lines. FloFi fee: 0.80% (0.08 USDC), not charged at this time.');
+    expect(flofi(chat).text).toBe('The current simulation lists no cost lines. FloFi fee: 0.80%, not charged in this Review.');
     chat = await say('A simulação ainda está válida?');
     expect(flofi(chat).text).toMatch(/^A simulação atual vale por mais cerca de 2 min\./);
     expect(editor.workflow.revision).toBe(revision); expect(f.propose).toEqual([]); expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();

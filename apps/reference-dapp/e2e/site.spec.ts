@@ -137,7 +137,7 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   await noOverflow(page);
   // A question opens in place with its approved answer.
   await preview.locator('summary').nth(1).click();
-  await expect(preview.nth(1)).toContainText('FloFi is not currently collecting this fee.');
+  await expect(preview.nth(1)).toContainText('When there is a FloFi fee, the review shows the amount before you authorize.');
   await page.getByRole('link', { name: 'Sign in your wallet' }).click();
   await expect(page.locator('#entrar')).toBeInViewport();
   // The hero types the approved requests (they move: the box reads one of them, or nothing between two).
@@ -174,7 +174,7 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.locator('#faq-audit')).toHaveCount(0);
   await page.locator('#faq-cost summary').click();
   await expect(page.locator('#faq-cost p')).toContainText('0.80%');
-  await expect(page.locator('#faq-cost p')).toContainText('FloFi is not currently collecting this fee.');
+  await expect(page.locator('#faq-cost p')).toContainText('When there is a FloFi fee, the review shows the amount before you authorize.');
   await expect(page.locator('main')).toContainText('Ethereum, Base, Arbitrum, Robinhood Chain and Solana.');
   await expect(page.getByRole('link', { name: 'Open Discord' })).toHaveAttribute('href', 'https://discord.gg/36rEhdUa');
   await expect(page.getByRole('navigation', { name: 'Footer navigation' }).getByRole('link', { name: 'FAQ' })).toHaveAttribute('aria-current', 'page');
@@ -186,7 +186,7 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.getByRole('link', { name: 'Abrir o Discord' })).toBeVisible();
   await expect(page.locator('#faq-audit')).toHaveCount(0);
   await expect(page.locator('#faq-cost')).toContainText('0,80%');
-  await expect(page.locator('#faq-cost')).toContainText('No momento, a FloFi não cobra essa taxa.');
+  await expect(page.locator('#faq-cost')).toContainText('Quando há taxa da FloFi, a revisão mostra o valor antes de você autorizar.');
   await noOverflow(page);
 });
 

@@ -6,7 +6,7 @@ import { canvasAddCommand } from './canvas-authoring';
 import { createCryptoActionNode, selectCryptoNetwork } from './crypto-action-picker';
 import { canContinueExecution } from './execution-presentation';
 import { projectReview } from './review-presentation';
-import { projectCanvasAction, renewsAfterApproval } from './canvas-lifecycle';
+import { projectCanvasAction, renewsAfterApproval, resumableRun } from './canvas-lifecycle';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { currentExecution, isFinalExecutionResult, nothingSubmitted, projectExecutionResult, refreshableAfterNothingSent, unsentRefreshable } from './execution-result';
 import { reviewFixture, reviewNow, reviewExpiry } from '../test-utils/review-fixture';
@@ -58,7 +58,7 @@ describe('shared Canvas lifecycle across runtime projections', () => {
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident D): a bridge request FloFi refused before the wallet (its transaction number disagreed) is
   // "not submitted" and continues the same workflow with Refresh & review — never "needs attention" with only "Create new workflow". (The record →
   // lifecycle projection of these notes is covered on real universal records in server/universal-router/service.test.ts.)
-  type Op = { id: string; state: string; hash?: string | null; approval?: boolean; reason?: string };
+  type Op = { id: string; state: string; label?: string; hash?: string | null; approval?: boolean; reason?: string };
   function bridgeRun(kind: 'router' | 'universal' | 'public' | 'uniswap-pool', ops: Op[]): ExecutionControlsState {
     const f = fixture('router'), operations = ops.map(o => ({ nodeId: 'n1', title: o.id, label: o.state, hash: null, chain: 'eip155:8453', explorer: null, fee: null, approval: false,
       intent: false, wallet: o.id !== 'destination', ...o }));
@@ -74,6 +74,15 @@ describe('shared Canvas lifecycle across runtime projections', () => {
       expect(projectExecutionResult(f.progress)).toMatchObject({ label: 'Transaction not submitted' });
       expect(projectCanvasAction(f, controls)).toEqual({ kind: 'simulate', label: 'Refresh & review', disabled: false });
       expect(projectCanvasAction({ ...f, invalidWorkflow: true }, controls)).toMatchObject({ kind: 'simulate', disabled: true });
+    }
+  });
+  it('KAN-158: a bridge the owner declined in the wallet offers a fresh Review of that step; one that reverted, or whose answer is unknown, does not', () => {
+    for (const kind of ['router', 'universal'] as const) {
+      const declined = bridgeRun(kind, [{ id: 'DEPOSIT', state: 'failed', label: 'Wallet request declined' }, { id: 'destination', state: 'waiting' }]);
+      expect(projectCanvasAction(declined, controls)).toEqual({ kind: 'simulate', label: 'Refresh & review', disabled: false }); expect(resumableRun(declined.source, declined.progress)).toBe(true);
+      for (const op of [{ id: 'DEPOSIT', state: 'failed', label: 'Transaction reverted', hash: hash('b') }, { id: 'DEPOSIT', state: 'uncertain' }] as Op[]) {
+        const stopped = bridgeRun(kind, [op, { id: 'destination', state: 'waiting' }]); expect(projectCanvasAction(stopped, controls).kind).not.toBe('simulate'); expect(resumableRun(stopped.source, stopped.progress)).toBe(false);
+      }
     }
   });
   it('words a wallet nonce refusal plainly in the result (nothing was sent by FloFi)', () => {

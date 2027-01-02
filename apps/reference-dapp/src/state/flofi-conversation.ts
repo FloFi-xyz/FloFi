@@ -106,6 +106,7 @@ import { solanaLendingExactNotes } from '../domain/solana-lending-copilot';
 import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult, unsentRefreshable } from '../domain/execution-result';
+import { projectLiveExecutionResult } from '../domain/execution-receipt';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
 import { executionConfirmation, executionEffect } from '../domain/execution-confirmation';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, sentAny, type RunOutcome } from '../domain/run-confirmation';
@@ -2132,7 +2133,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           // What the record still asks of the owner (an allowance that remains) is part of the status sentence: said beside the other one too.
           return [did ?? status(language), did ? (live.evidence?.attention ?? []).map(item => translate(language, item)) : [c.finished], explorer(language)]; }); return; }
         const startNew = view.final && Boolean(bridge.startNewWorkflow);
-        say(followed.scope, language, (language, c) => [status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
+        // KAN-158: why the step was not sent, as its record proves it, in place of the general sentence.
+        const why = sequence && live.steps.some(step => step.operations.some(operation => operation.state === 'not-submitted' && operation.reason)) ? projectLiveExecutionResult(live).notes.at(-1) : undefined;
+        say(followed.scope, language, (language, c) => [why ? translate(language, '{0}. {1}', translate(language, view.label), translate(language, why.text, ...why.args)) : status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
           ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {

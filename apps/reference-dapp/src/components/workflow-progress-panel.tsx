@@ -9,6 +9,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { EXECUTION_PHASE_TONE } from '../domain/execution-phase';
+import { FUNDING_REDUCED } from '../domain/sequence-presentation';
 import { ExecutionFees, ExecutionObservedAmounts, ExecutionTransactionLinks } from './execution-result-summary';
 import { RecipientFull } from './copy-value';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
@@ -21,6 +22,7 @@ export type SequenceContinuation = {
   /** 1-based step now continued, and the workflow's number of steps. */ readonly current: number; readonly total: number;
   /** The step's action, network and what it spends (its card, or the bound amount an earlier step delivered). */
   readonly action: string; readonly network: string; readonly spends: string | null;
+  /** KAN-158: the step it is paid from left less than this one was asked to spend (`FUNDING_REDUCED`'s values). */ readonly reduced?: { readonly from: number; readonly bound: string; readonly cap: string } | null;
   /** What this step's own fresh simulation estimates it receives (null until simulated). */ readonly receives: string | null;
   /** BUILD-FLOFI-STRATEGY-RISK-INTELLIGENCE-001: the risks this step's own Review shows (`RISK_WARNINGS`), and its price impact when that is one of them. */ readonly cautions?: readonly string[]; readonly priceImpact?: string | null;
   /** The step before it, completed and reconciled, and what its record proves it delivered. */ readonly previous: { readonly number: number; readonly delivered: string | null } | null;
@@ -56,6 +58,11 @@ export function WorkflowProgressList({ progress, heading = true }: { progress: W
 }
 
 /** The next step's inline confirmation: "Step 2 of 2", what it spends and receives, and the one action (passed in by the shell). */
+/** KAN-158: this step spends less than was asked. Beside the action, before it is signed. */
+export function FundingReduced({ reduced }: { readonly reduced: SequenceContinuation['reduced'] | undefined }) {
+  const { t } = useLocale();
+  return reduced ? <p className="review-panel-note review-panel-warning" data-funding-reduced="">{t(FUNDING_REDUCED, reduced.from, reduced.bound, reduced.cap)}</p> : null;
+}
 export function SequenceContinuationPanel({ continuation, progress, action, steps = true, notices = null, back = null, actionOnCanvas = false }: { continuation: SequenceContinuation; progress?: WorkflowProgressView | null; action: ReactNode;
   /** The per-step list; false where the Canvas cards beside the panel already state every step (the count stays). */ steps?: boolean;
   /** BUILD-FLOFI-UX-COPILOT-RELIABILITY-001 (P04/P05): the action is under the step's card, and the Canvas states what each step did. */ actionOnCanvas?: boolean;
@@ -67,7 +74,7 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
   const c = continuation;
   // P05: beside the Canvas only what the cards do not say stays: before the wallet, what this step's own Review states; when it cannot go on, why.
   if (onCanvas) return <section className="execution-plan panel sequence-continuation" aria-label={t(c.status === 'COMPLETED' ? 'Workflow result' : 'Next step of this workflow')} data-sequence-step={`${c.current}/${c.total}`} data-continuation-status={c.status}
-    data-execution-actions={c.status === 'READY' && (c.recipient || c.priceImpact || c.cautions?.length) ? undefined : ''}>
+    data-execution-actions={c.status === 'READY' && (c.recipient || c.priceImpact || c.reduced || c.cautions?.length) ? undefined : ''}>
     <p className="sr-only" role="status">{progress ? t(STEPS_COMPLETED, progress.completed, progress.total) : null}</p>
     {c.status === 'READY' && <>
       <h2>{t(c.action)} · {c.network}</h2>
@@ -78,6 +85,7 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
         {c.recipient && c.payer && <div><dt>{t('From wallet')}</dt><dd title={c.payer}>{`${c.payer.slice(0, 6)}…${c.payer.slice(-4)}`}<span className="sr-only">{c.payer}</span></dd></div>}
       </dl>
       {c.recipient && <RecipientFull address={c.recipient.address} own={c.recipient.own}/>}
+      <FundingReduced reduced={c.reduced}/>
       {c.cautions?.map(caution => <p key={caution} className="review-panel-note review-panel-warning">{t(caution)}</p>)}
     </>}
     {(c.status === 'BLOCKED' || c.status === 'SIMULATE' && c.reason) && <p className="sequence-continuation-message" role="status">{c.reason ? t(c.reason) : t('Step {0} cannot continue right now.', c.current)}</p>}
@@ -110,7 +118,8 @@ export function SequenceContinuationPanel({ continuation, progress, action, step
     </dl>
     {c.recipient && <RecipientFull address={c.recipient.address} own={c.recipient.own}/>}
     <p className="sequence-continuation-message">{message}</p>
-    {c.cautions?.map(caution => <p key={caution} className="review-panel-note review-panel-warning">{t(caution)}</p>)}
+    <FundingReduced reduced={c.reduced}/>
+      {c.cautions?.map(caution => <p key={caution} className="review-panel-note review-panel-warning">{t(caution)}</p>)}
     <div className="canvas-primary-action execution-lifecycle-actions">{action}</div>
     {count}
     {notices}

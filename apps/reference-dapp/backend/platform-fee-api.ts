@@ -30,11 +30,12 @@ import { installSourceResolution } from './source-resolution.ts';
  */
 let engine: Promise<{ settlement: typeof import('../src/platform-fee/settlement.ts'); singleFlow: typeof import('../src/platform-fee/single-flow.ts');
   ledger: typeof import('../src/platform-fee/ledger.ts'); strategy: typeof import('../src/engine/strategy-engine.ts');
-  integrated: typeof import('../src/platform-fee/integrated.ts'); integratedSettlement: typeof import('../src/platform-fee/integrated-settlement.ts') }> | null = null;
+  integrated: typeof import('../src/platform-fee/integrated.ts'); integratedSettlement: typeof import('../src/platform-fee/integrated-settlement.ts');
+  catalogs: typeof import('../src/server/authoring-catalogs.ts') }> | null = null;
 const loadEngine = () => engine ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/settlement.ts'), import('../src/platform-fee/single-flow.ts'),
   import('../src/platform-fee/ledger.ts'), import('../src/engine/strategy-engine.ts'), import('../src/platform-fee/integrated.ts'),
-  import('../src/platform-fee/integrated-settlement.ts')])
-  .then(([settlement, singleFlow, ledger, strategy, integrated, integratedSettlement]) => ({ settlement, singleFlow, ledger, strategy, integrated, integratedSettlement }))
+  import('../src/platform-fee/integrated-settlement.ts'), import('../src/server/authoring-catalogs.ts')])
+  .then(([settlement, singleFlow, ledger, strategy, integrated, integratedSettlement, catalogs]) => ({ settlement, singleFlow, ledger, strategy, integrated, integratedSettlement, catalogs }))
   // A failed load is never cached: the next pass loads again (reconciliation of earlier attempts must keep running).
   .catch((cause: unknown) => { engine = null; throw cause; }));
 
@@ -143,10 +144,10 @@ export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
    */
   async function sweep(now = Date.now()): Promise<void> {
     if (!await feeAuthorizationsActive(db)) return;
-    const activation = platformFeeActivation(env), { settlement, ledger, integratedSettlement } = await loadEngine();
+    const activation = platformFeeActivation(env), { settlement, ledger, integratedSettlement, catalogs } = await loadEngine();
     if (activation.accounting.active && now - lastAccrual >= 60_000) {
       lastAccrual = now;
-      const report = await ledger.accruePlatformFees(db, tenantId, activation, { apply: true, limit: 200 });
+      const report = await ledger.accruePlatformFees(db, tenantId, activation, { apply: true, limit: 200, prepareCatalogs: catalogs.strategyCatalogPreparer(env) });
       if (report.recorded || report.deferred) logger.info('platform_fee.accrued', { recorded: report.recorded, deferred: report.deferred });
     }
     const integrated = await integratedSettlement.settleIntegratedFees(db, tenantId);

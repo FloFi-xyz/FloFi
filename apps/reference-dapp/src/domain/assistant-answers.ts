@@ -107,7 +107,7 @@ type Copy = {
   readonly none: string; readonly empty: string;
   readonly stepFigure: (step: number, action: string, input: string, output: string | null, minimum: string | null) => string;
   readonly estimated: (lines: string) => string; readonly costsIntro: string; readonly costLine: (label: string, value: string) => string; readonly noCosts: string; readonly missing: (what: string) => string;
-  readonly feeNone: string; readonly fee: (rate: string, amounts: string | null) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
+  readonly feeNone: string; readonly fee: (rate: string, amounts: string | null) => string; /** A Review stands and its transaction does not carry the fee. Without an amount: the one known is the whole workflow's, and another step of it may have been charged. */ readonly feeNotCharged: (rate: string) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
   readonly worthNeedsSimulation: string; readonly worthNoStep: (operation: string) => string; readonly worthOtherAmount: (simulated: string, asked: string) => string;
   readonly worth: (operation: string, input: string, output: string | null, cost: string, ratio: string) => string; readonly worthNoSameAsset: (operation: string, input: string) => string;
   readonly elsewhere: (costs: string) => string; readonly low: string; readonly moderate: string; readonly high: string;
@@ -126,10 +126,11 @@ const EN: Copy = {
   stepFigure: (step, action, input, output, minimum) => `Step ${step} (${action} ${input}): ${output ? `about ${output}` : 'no estimated output'}${minimum ? `, at least ${minimum}` : ''}.`,
   estimated: lines => `Estimate before the simulation. ${lines}. Do you want to simulate it now?`, costsIntro: 'Estimated costs in the current simulation:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'The current simulation lists no cost lines.',
   missing: what => `Not provided by the simulation: ${what}.`,
-  fee: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, not charged at this time.`,
+  fee: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}. When it is charged, the Review shows it before you sign.`,
+  feeNotCharged: rate => `FloFi fee: ${rate}, not charged in this Review.`,
   feeCharged: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, charged inside this same transaction when you sign it (already in the Review).`,
   feeRecorded: value => `FloFi fee recorded for this route: ${value}, not charged at this time.`,
-  feeUnknown: rate => `FloFi fee: ${rate} of the amount you introduce, not charged at this time.`,
+  feeUnknown: rate => `FloFi fee: ${rate} of the eligible amount you put in. When it is charged, the Review shows it before you sign.`,
   feeNone: 'FloFi charges no fee on this network.',
   worthNeedsSimulation: 'To compare the amount with its costs I need a current simulation. Do you want to simulate now?',
   worthNoStep: operation => `This workflow has no ${operation} yet. Add it and simulate to see its costs.`,
@@ -154,10 +155,11 @@ const PT: Copy = {
   stepFigure: (step, action, input, output, minimum) => `Etapa ${step} (${action} ${input}): ${output ? `cerca de ${output}` : 'sem resultado estimado'}${minimum ? `, no mínimo ${minimum}` : ''}.`,
   estimated: lines => `Estimativa antes da simulação. ${lines}. Quer simular agora?`, costsIntro: 'Custos estimados na simulação atual:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'A simulação atual não lista custos.',
   missing: what => `A simulação não informa: ${what}.`,
-  fee: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, não cobrada no momento.`,
+  fee: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}. Quando é cobrada, a revisão mostra antes de você assinar.`,
+  feeNotCharged: rate => `Taxa da FloFi: ${rate}, não cobrada nesta revisão.`,
   feeCharged: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, cobrada nesta mesma transação quando você assinar (já incluída na revisão).`,
   feeRecorded: value => `Taxa da FloFi registrada para esta rota: ${value}, não cobrada no momento.`,
-  feeUnknown: rate => `Taxa da FloFi: ${rate} do valor que você coloca, não cobrada no momento.`,
+  feeUnknown: rate => `Taxa da FloFi: ${rate} do valor elegível que você coloca. Quando é cobrada, a revisão mostra antes de você assinar.`,
   feeNone: 'A FloFi não cobra taxa nesta rede.',
   worthNeedsSimulation: 'Para comparar o valor com os custos, preciso de uma simulação atual. Quer simular agora?',
   worthNoStep: operation => `Este fluxo ainda não tem ${operation}. Adicione e simule para ver os custos.`,
@@ -205,7 +207,8 @@ export function answerReadOnly(question: ReadOnlyQuestion, facts: AssistantSimul
     ? c.feeCharged(rate, facts.platformFee.amounts.length ? facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ') : null)
     : facts.platformFee.none ? c.feeNone
     : facts.platformFee.recorded ? c.feeRecorded(shown(facts.platformFee.recorded, language, 'up'))
-    : facts.platformFee.status === 'FEEABLE' ? c.fee(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ')) : c.feeUnknown(rate);
+    : facts.platformFee.status !== 'FEEABLE' ? c.feeUnknown(rate)
+    : facts.status === 'CURRENT' ? c.feeNotCharged(rate) : c.fee(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + '));
   const figures = () => facts.steps.map(step => c.stepFigure(step.number, translate(language, step.action), shown(step.input, language),
     step.output ? shown(step.output, language) : null, step.minimum ? shown(step.minimum, language, 'down') : null));
   const minutes = facts.expiresAt === null ? null : Math.max(0, Math.ceil((facts.expiresAt - now) / 60_000));

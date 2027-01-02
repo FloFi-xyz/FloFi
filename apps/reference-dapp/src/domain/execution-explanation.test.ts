@@ -24,7 +24,7 @@ describe('P06: the three answers for each ending', () => {
     const result = projectExecutionResult(run([op('expired', { hash: '5'.repeat(88), label: 'Transaction expired' })]))!;
     expect(result.label).toBe('Transaction expired');
     expect(result.message).toBe(EXECUTION_EXPLANATIONS.EXPIRED);
-    expect(result.message).toMatch(/no funds moved/);
+    expect(result.message).toMatch(/moved no funds/);
     expect(result.message).toMatch(/Refresh the quote/);
   });
   it('distinguishes not submitted, declined, reverted (fee charged), unresolved (never repeat) and partial completion', () => {
@@ -45,7 +45,7 @@ describe('P06: the three answers for each ending', () => {
     const partial = projectExecutionResult(run([op('confirmed', { hash: '0x1', chain: BASE }), op('expired', { hash: '5'.repeat(88) })]))!;
     expect(partial.label).toBe('Execution partially completed');
     expect(partial.message).toBe(EXECUTION_EXPLANATIONS.PARTIAL);
-    expect(partial.message).not.toMatch(/no funds moved/);
+    expect(partial.message).not.toMatch(/no funds moved|moved no funds/);
     const unresolved = projectExecutionResult(run([op('uncertain', { hash: '0x1', chain: BASE })], 'uncertain'))!;
     expect(unresolved.message).toBe(EXECUTION_EXPLANATIONS.UNRESOLVED);
     expect(unresolved.message).not.toMatch(/sign again/i);

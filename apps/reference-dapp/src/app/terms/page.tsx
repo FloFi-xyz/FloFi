@@ -38,7 +38,7 @@ const sections = {
     },
     {
       "title": "8. Fees",
-      "body": "During the beta, FloFi charges no fee. Network (gas) fees and third-party protocol and bridge fees are paid by you and are shown in the simulation whenever available."
+      "body": "FloFi charges a fee of 0.80% of the eligible amount you bring into an operation, only on operations where charging it is supported and active. It is part of the operation’s own transaction: taken out of the amount in a swap or deposit, or added on top of a transfer, so the recipient receives the exact amount. The Review shows the fee and its amount before you sign; an automation shows it before you authorize it. In a workflow you sign step by step, each step is an operation of its own and may carry its own fee. Network (gas) fees and third-party protocol and bridge fees are separate. They are paid by you and are shown in the simulation whenever available."
     },
     {
       "title": "9. Invites, Founding Member and card",
@@ -70,7 +70,7 @@ const sections = {
     },
     {
       "title": "16. Contact",
-      "body": "flofi.xyz@gmail.com · Version of November 12, 2026."
+      "body": "flofi.xyz@gmail.com · Version of January 1, 2027."
     }
   ],
   "PT": [
@@ -104,7 +104,7 @@ const sections = {
     },
     {
       "title": "8. Taxas",
-      "body": "Durante o beta, a FloFi não cobra taxa pelo uso. Taxas de rede (gás) e taxas de protocolos e bridges de terceiros são pagas por você e aparecem na simulação sempre que disponíveis."
+      "body": "A FloFi cobra uma taxa de 0,80% do valor elegível que você coloca em uma operação, somente nas operações em que a cobrança é suportada e está ativa. Ela faz parte da própria transação da operação: sai do valor em uma troca ou depósito, ou é somada a uma transferência, para que o destinatário receba o valor exato. A revisão mostra a taxa e o valor dela antes de você assinar; uma automação mostra antes de você autorizar. Em um fluxo assinado etapa por etapa, cada etapa é uma operação própria e pode ter a sua taxa. Taxas de rede (gás) e taxas de protocolos e bridges de terceiros são separadas. Elas são pagas por você e aparecem na simulação sempre que disponíveis."
     },
     {
       "title": "9. Convites, Founding Member e cartão",
@@ -136,7 +136,7 @@ const sections = {
     },
     {
       "title": "16. Contato",
-      "body": "flofi.xyz@gmail.com · Versão de 12 de novembro de 2026."
+      "body": "flofi.xyz@gmail.com · Versão de 1º de janeiro de 2027."
     }
   ]
 } as const;
@@ -162,7 +162,7 @@ export default async function TermsPage() {
       <div className={styles.hero}>
         <span className={styles.kicker}>FLOFI / {PT ? 'TERMOS' : 'TERMS'}</span>
         <h1>{PT ? 'Termos de Uso' : 'Terms of Use'}</h1>
-        <p>{PT ? 'Beta da FloFi · Versão de 12 de novembro de 2026' : 'FloFi beta · Version of November 12, 2026'}</p>
+        <p>{PT ? 'Beta da FloFi · Versão de 1º de janeiro de 2027' : 'FloFi beta · Version of January 1, 2027'}</p>
       </div>
       <div className={styles.language}>
         {sections[language].map((section, index) => <section key={section.title} id={index === 5 ? "risks" : undefined} aria-labelledby={`terms-${index + 1}`}>

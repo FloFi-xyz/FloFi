@@ -7,6 +7,7 @@ import { ACTIVITY_READS_PER_MINUTE, activityAccount, activityGate, decodeCursor,
 import type { cloudFlow } from './flow-runtime';
 import { activityRows, mergeCoverage, signedAmount, signedDisplayAmount, type ActivityCoverage, type WalletActivityPage, type WalletTransfer } from '../domain/wallet-activity';
 import type { SolanaAssetCatalog } from '../domain/solana-asset-catalog';
+import { whereAvalanche, AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
 
 const owner = '0x' + '1'.repeat(40), peer = '0x' + '2'.repeat(40), pool = '0x' + '3'.repeat(40);
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH = '0x4200000000000000000000000000000000000006', SPAM = '0x' + '9'.repeat(40);
@@ -70,7 +71,7 @@ describe('EVM wallet activity (Alchemy Transfers API on the existing key)', () =
   it('states each network’s coverage: Ethereum covered, Base/Arbitrum without internal transfers, Robinhood Chain unsupported, disabled networks off', async () => {
     const page = await readWalletActivity({ account: owner }, {}, seams(alchemyOf({}), { mode: async n => n === 'arbitrum-one' ? 'off' : 'live' }));
     expect(page.coverage.map(c => [c.network, c.status, c.code])).toEqual([['ethereum', 'COVERED', null], ['base', 'PARTIAL', 'ACTIVITY_INTERNAL_TRANSFERS_NOT_LISTED'],
-      ['arbitrum-one', 'OFF', null], ['robinhood', 'UNSUPPORTED', 'ACTIVITY_SOURCE_NOT_CONFIGURED']]);
+      ['arbitrum-one', 'OFF', null], ['robinhood', 'UNSUPPORTED', 'ACTIVITY_SOURCE_NOT_CONFIGURED'], ...whereAvalanche(['avalanche', 'PARTIAL', 'ACTIVITY_INTERNAL_TRANSFERS_NOT_LISTED'])]);
   });
   it('without a configured provider key, EVM networks are unsupported — never an empty history', async () => {
     const page = await readWalletActivity({ account: owner }, {}, seams(null));
@@ -85,7 +86,7 @@ describe('EVM wallet activity (Alchemy Transfers API on the existing key)', () =
     };
     const page = await readWalletActivity({ account: owner }, {}, seams(alchemy, { budgetMs: 50 }));
     expect(page.coverage.map(c => [c.network, c.status, c.code])).toEqual([['ethereum', 'UNAVAILABLE', 'ACTIVITY_PROVIDER_RATE_LIMITED'], ['base', 'PARTIAL', 'ACTIVITY_INTERNAL_TRANSFERS_NOT_LISTED'],
-      ['arbitrum-one', 'UNAVAILABLE', 'ACTIVITY_TIME_BUDGET_EXCEEDED'], ['robinhood', 'UNSUPPORTED', 'ACTIVITY_SOURCE_NOT_CONFIGURED']]);
+      ['arbitrum-one', 'UNAVAILABLE', 'ACTIVITY_TIME_BUDGET_EXCEEDED'], ['robinhood', 'UNSUPPORTED', 'ACTIVITY_SOURCE_NOT_CONFIGURED'], ...whereAvalanche(['avalanche', 'PARTIAL', 'ACTIVITY_INTERNAL_TRANSFERS_NOT_LISTED'])]);
     expect(page.transfers).toHaveLength(1);
   });
   it('paginates per network and direction with a continuation bound to the wallet; exhausted streams are not read again', async () => {
@@ -94,7 +95,7 @@ describe('EVM wallet activity (Alchemy Transfers API on the existing key)', () =
     expect(first.cursor).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{24}$/);
     // The continuation names no wallet in clear (it travels in a header, never in a URL).
     expect(Buffer.from(first.cursor!.split('.')[0]!, 'base64url').toString()).not.toContain(owner.slice(2));
-    expect(decodeCursor(first.cursor, owner, cursorKey)).toEqual({ 'ethereum:IN': null, 'ethereum:OUT': null, 'base:IN': 'page-2', 'base:OUT': 'page-2', 'arbitrum-one:IN': null, 'arbitrum-one:OUT': null });
+    expect(decodeCursor(first.cursor, owner, cursorKey)).toEqual({ 'ethereum:IN': null, 'ethereum:OUT': null, 'base:IN': 'page-2', 'base:OUT': 'page-2', 'arbitrum-one:IN': null, 'arbitrum-one:OUT': null, ...AVALANCHE_REGISTERED ? { 'avalanche:IN': null, 'avalanche:OUT': null } : {} });
     calls.length = 0;
     const second = await readWalletActivity({ account: owner, cursor: first.cursor }, {}, seams(alchemyOf({}, calls)));
     expect(calls.map(c => [c.network, c.pageKey])).toEqual([['base', 'page-2'], ['base', 'page-2']]);
@@ -116,7 +117,7 @@ describe('EVM wallet activity (Alchemy Transfers API on the existing key)', () =
     const alchemy = vi.fn(alchemyOf({}));
     const cache = new Map();
     const [a, b] = await Promise.all([readWalletActivity({ account: owner }, {}, seams(alchemy, { cache })), readWalletActivity({ account: owner }, {}, seams(alchemy, { cache }))]);
-    expect(a).toBe(b); expect(alchemy).toHaveBeenCalledTimes(6);
+    expect(a).toBe(b); expect(alchemy).toHaveBeenCalledTimes(6 + 2 * whereAvalanche('avalanche').length);
   });
   it('bounds uncached reads per wallet (cached pages do not count) and stops reading a network once its time budget is spent', async () => {
     const limiter = new Map<string, number[]>(), cache = new Map();
@@ -315,7 +316,7 @@ describe('review hardening (multi-lens)', () => {
       const second = readWalletActivity({ account: owner }, {}, seams(alchemyOf({}), { cache, mode }));
       release();
       expect(await second).toEqual(await first);
-      expect(mode).toHaveBeenCalledTimes(4);
+      expect(mode).toHaveBeenCalledTimes(4 + whereAvalanche('avalanche').length);
     } finally { now.mockRestore(); }
   });
   it('Solana: a page cut through a same-slot pair never skips the signature before the gap', async () => {

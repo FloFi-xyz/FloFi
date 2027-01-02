@@ -11,6 +11,7 @@ import { EVM_WALLET_NETWORKS } from '../wallet/evm-networks';
 import { catalogNetworkOfChain } from '../server/catalog-networks';
 import { registerNetworkCatalog, resetNetworkCatalogs } from './asset-catalogs';
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * BUILD-SOLANA-MAINNET-001 requirement B: Mainnet/Testnet certification across every supported chain. Each available environment of each
@@ -20,20 +21,21 @@ import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 beforeAll(() => registerNetworkCatalog(officialCatalog()));
 afterAll(() => resetNetworkCatalogs());
 const owner = '0x1111111111111111111111111111111111111111';
+const AVALANCHE = whereAvalanche(['Avalanche', 'eip155:43114'] as const);
 /** The verified matrix: action → environment → [network, chain]. Arbitrum Sepolia is a Router route only; Robinhood Chain Testnet is Send only. */
 const MATRIX: Readonly<Record<CryptoAction, Readonly<Record<'testnet' | 'mainnet', readonly (readonly [string, string])[]>>>> = {
   swap: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111'], ['Solana Devnet', ORCA_WHIRLPOOLS_DEVNET.chain]],
-    mainnet: [['Base', 'eip155:8453'], ['Solana', JUPITER_SOLANA_MAINNET.chain], ['Robinhood Chain', 'eip155:4663'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
+    mainnet: [['Base', 'eip155:8453'], ['Solana', JUPITER_SOLANA_MAINNET.chain], ['Robinhood Chain', 'eip155:4663'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE] },
   pool: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111'], ['Solana Devnet', ORCA_WHIRLPOOLS_DEVNET.chain]],
     mainnet: [['Base', 'eip155:8453'], ['Solana', JUPITER_SOLANA_MAINNET.chain], ['Robinhood Chain', 'eip155:4663'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
   transfer: { testnet: [['Robinhood Chain Testnet', 'eip155:46630'], ['Ethereum Sepolia', 'eip155:11155111'], ['Solana Devnet', ORCA_WHIRLPOOLS_DEVNET.chain]],
-    mainnet: [['Robinhood Chain', 'eip155:4663'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ['Solana', JUPITER_SOLANA_MAINNET.chain],
+    mainnet: [['Robinhood Chain', 'eip155:4663'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE, ['Solana', JUPITER_SOLANA_MAINNET.chain],
       // BUILD-BITCOIN-WALLET-003: native BTC on Bitcoin Mainnet, offered in the mainnet environment only.
       ['Bitcoin', 'bip122:000000000019d6689c085ae165831e93']] },
-  supply: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
-  borrow: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
-  repay: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
-  withdraw: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
+  supply: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE] },
+  borrow: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE] },
+  repay: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE] },
+  withdraw: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ...AVALANCHE] },
 };
 const actions = Object.keys(MATRIX) as CryptoAction[];
 const cases = actions.flatMap(action => (['testnet', 'mainnet'] as const).flatMap(environment => MATRIX[action][environment].map(([network, chain]) => [action, environment, network, chain] as const)));

@@ -23,8 +23,12 @@ export const REFRESH_AND_REVIEW_LABEL = 'Refresh & review';
 export function refreshableRun(source: ExecutionControlsState['source'], progress: ExecutionLifecycle | null | undefined): boolean {
   if (!REFRESH_AFTER_PRESEND_REFUSAL.includes(source.kind)) return false;
   if (refreshableAfterNothingSent(progress)) return true;
-  return source.kind === 'uniswap-pool' && isUniswapPositionRecord((source.state as { readonly record?: unknown }).record) && nothingSubmitted(progress);
+  // KAN-158: a bridge request the owner declined in the wallet sent nothing either: a fresh preparation and Review of that step, as for a swap or a transfer.
+  return (source.kind === 'universal' || source.kind === 'router' || source.kind === 'uniswap-pool' && isUniswapPositionRecord((source.state as { readonly record?: unknown }).record)) && nothingSubmitted(progress);
 }
+/** KAN-158: whether a stopped step has a way on here (the action `projectCanvasAction` offers for it), so nothing says "continue" where there is none. */
+export const resumableRun = (source: ExecutionControlsState['source'], progress: ExecutionLifecycle | null | undefined): boolean =>
+  refreshableRun(source, progress) || FRESH_SIMULATION_AFTER_NOTHING_SENT.includes(source.kind) && unsentRefreshable(progress);
 /** A Solana composition whose swap is reconciled and bound, and whose position has no transaction yet. */
 function awaitsPosition(source: ExecutionControlsState['source']): boolean {
   if (source.kind !== 'solana-composition') return false;

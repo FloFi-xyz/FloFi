@@ -11,6 +11,7 @@ import { lendingLocalTurn, lendingQueryKey, type CopilotLendingFacts, type Copil
 import { formatTokenAmount } from './jupiter-authoring';
 import { parseLocalCommand, type Command } from './commands';
 import { contextCard, operationalState } from './intelligence/operational-state';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 §9: the eight Copilot requests in English and Portuguese, with a scripted model and MOCKED read-only
@@ -361,7 +362,7 @@ describe('BUILD §9: a GOAL that names Kamino Lend or Jupiter Lend plans that pr
       .toMatchObject({ kind: 'CLARIFICATION', options: ['SOL', 'USDC', 'USDT'] });
   });
   it('an Aave V3 goal is planned exactly as before', () => {
-    expect(session().say('Supply my USDC on Aave', intent.goal({ asset: 'USDC' }, { use: 'SUPPLY' }))).toMatchObject({ kind: 'CLARIFICATION', options: ['Base', 'Arbitrum One', 'Ethereum'] });
+    expect(session().say('Supply my USDC on Aave', intent.goal({ asset: 'USDC' }, { use: 'SUPPLY' }))).toMatchObject({ kind: 'CLARIFICATION', options: ['Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')] });
   });
 });
 

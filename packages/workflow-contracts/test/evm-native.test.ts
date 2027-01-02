@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 /** BUILD-FLOFI-UNIVERSAL-NETWORK-ONBOARDING-001: the one table that says what coin an EVM network pays in, and what it refuses. */
 import { describe, expect, it } from 'vitest';
-import { createBatchPaymentNode, createCatalogSwapNode, ETHER, readCatalogSwapNode, EVM_NATIVE_NETWORKS, evmNativeAsset, evmNativeNetwork, isEvmNativeAsset, readNativeTransferNode, createNativeTransferNode, UNIVERSAL_NETWORKS } from '../src/index.js';
+import { createBatchPaymentNode, createCatalogSwapNode, ETHER, readCatalogSwapNode, EVM_NATIVE_NETWORKS, evmNativeAsset, evmNativeNetwork, isEvmNativeAsset, readNativeTransferNode, createNativeTransferNode, UNIVERSAL_NETWORKS, whereAvalanche } from '../src/index.js';
 
+/** Every network but Avalanche, whose coin is AVAX (`action-registry/test/avalanche-network.test.ts`). */
+const ON_ETHER = EVM_NATIVE_NETWORKS.filter(({ chain }) => chain !== 'eip155:43114');
 describe('the native coin of an EVM network', () => {
   it('keeps every current network on ether, with the wrapped form of the four mainnets', () => {
-    expect(EVM_NATIVE_NETWORKS.map(({ chain, coin, wrapped }) => [chain, coin, wrapped])).toEqual([
+    expect(ON_ETHER.map(({ chain, coin, wrapped }) => [chain, coin, wrapped])).toEqual([
       ['eip155:1', ETHER, '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'], ['eip155:8453', ETHER, '0x4200000000000000000000000000000000000006'],
       ['eip155:42161', ETHER, '0x82af49447d8a07e3bd95bd0d56f35241523fbab1'], ['eip155:4663', ETHER, '0x0bd7d308f8e1639fab988df18a8011f41eacad73'],
       ['eip155:10', ETHER, null], ['eip155:11155111', ETHER, null], ['eip155:84532', ETHER, null], ['eip155:421614', ETHER, null], ['eip155:46630', ETHER, null]]);
     expect(ETHER).toEqual({ symbol: 'ETH', name: 'Ether', decimals: 18, slip44: 60 });
   });
   it('writes the IR asset byte for byte as before: a workflow already signed or stored keeps its hash', () => {
-    for (const { chain } of EVM_NATIVE_NETWORKS) expect(JSON.stringify(evmNativeAsset(chain))).toBe(`{"chainId":"${chain}","nativeId":"ETH","decimals":18}`);
+    for (const { chain } of ON_ETHER) expect(JSON.stringify(evmNativeAsset(chain))).toBe(`{"chainId":"${chain}","nativeId":"ETH","decimals":18}`);
     const node = createNativeTransferNode('transfer', { chain: 'eip155:4663', amount: '1000', recipient: 'CONNECTED_OWNER' });
     expect(JSON.stringify(node)).toContain('{"chainId":"eip155:4663","nativeId":"ETH","decimals":18}');
     expect(readNativeTransferNode({ ...node, dependencies: [] })).toMatchObject({ chain: 'eip155:4663', amount: '1000' });
@@ -44,6 +46,6 @@ describe('the native coin of an EVM network', () => {
     const networks = Object.values(UNIVERSAL_NETWORKS);
     expect(networks.filter(({ ecosystem }) => ecosystem === 'SOLANA').map(({ native }) => [native.symbol, native.decimals])).toEqual([['SOL', 9]]);
     expect(networks.filter(({ ecosystem }) => ecosystem === 'EVM').map(({ chain, native }) => [chain, native.symbol, native.decimals]).sort()).toEqual([
-      ['eip155:1', 'ETH', 18], ['eip155:42161', 'ETH', 18], ['eip155:4663', 'ETH', 18], ['eip155:8453', 'ETH', 18]]);
+      ['eip155:1', 'ETH', 18], ['eip155:42161', 'ETH', 18], ...whereAvalanche(['eip155:43114', 'AVAX', 18]), ['eip155:4663', 'ETH', 18], ['eip155:8453', 'ETH', 18]]);
   });
 });

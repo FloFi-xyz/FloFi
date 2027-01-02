@@ -2,14 +2,17 @@
 import { describe, expect, it } from 'vitest';
 import { AAVE_V3_ADDRESS_BOOK, AAVE_V3_ADDRESS_BOOK_COMMIT, AAVE_V3_ARBITRUM, AAVE_V3_BASE, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM, AAVE_V3_ETHEREUM_SEPOLIA,
   AAVE_V3_LENDING_PROFILES, AAVE_V3_MARKETS, aaveLendingProfile, aaveMarketReserves, aaveReserveLabel, aaveReserveProfile, assertAaveLendingProfile,
-  isAaveExpansionReserve, AAVE_V3_POOL_UPGRADES, aavePoolImplementation } from '../src/index.js';
+  isAaveExpansionReserve, AAVE_V3_POOL_UPGRADES, aavePoolImplementation, AAVE_V3_ADDRESS_BOOK_AVALANCHE } from '../src/index.js';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const WETH = { 'eip155:8453': '0x4200000000000000000000000000000000000006', 'eip155:1': '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', 'eip155:42161': '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' } as const;
 
+/** The pinned books of the registered markets. */
+const BOOKS = [...AAVE_V3_ADDRESS_BOOK, ...whereAvalanche(AAVE_V3_ADDRESS_BOOK_AVALANCHE)];
 describe('BUILD AAVE-V3-EXPANSION-001 market catalog', () => {
   it('lists every reserve of the three mainnet Core markets from one pinned address-book commit', () => {
     expect(AAVE_V3_ADDRESS_BOOK_COMMIT).toMatch(/^[0-9a-f]{40}$/);
-    expect(AAVE_V3_MARKETS.map(m => [m.chain, m.reserves.length])).toEqual([['eip155:1', 67], ['eip155:8453', 15], ['eip155:42161', 20]]);
+    expect(AAVE_V3_MARKETS.map(m => [m.chain, m.reserves.length])).toEqual([['eip155:1', 67], ['eip155:8453', 15], ['eip155:42161', 20], ...whereAvalanche(['eip155:43114', 18])]);
     expect(aaveMarketReserves('eip155:8453')).toHaveLength(15);
     expect(aaveMarketReserves('eip155:42161')).toHaveLength(20);
     expect(aaveMarketReserves('eip155:1')).toHaveLength(67);
@@ -17,7 +20,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 market catalog', () => {
     expect(aaveMarketReserves('eip155:84532')).toEqual([AAVE_V3_BASE_SEPOLIA]);
     expect(aaveMarketReserves('eip155:11155111')).toEqual([AAVE_V3_ETHEREUM_SEPOLIA]);
     expect(aaveMarketReserves('eip155:10')).toEqual([]);
-    expect(AAVE_V3_LENDING_PROFILES).toHaveLength(2 + 67 + 15 + 20);
+    expect(AAVE_V3_LENDING_PROFILES).toHaveLength(2 + 67 + 15 + 20 + 18 * whereAvalanche('eip155:43114').length);
   });
   it('keeps the verified native-USDC profiles as the same frozen objects, first in each market', () => {
     for (const legacy of [AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM]) {
@@ -32,7 +35,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 market catalog', () => {
   });
   it('derives each other reserve from its own market, identified by chain + Pool + underlying + decimals', () => {
     for (const market of AAVE_V3_MARKETS) {
-      const book = AAVE_V3_ADDRESS_BOOK.find(b => b.chain === market.chain)!;
+      const book = BOOKS.find(b => b.chain === market.chain)!;
       for (const reserve of market.reserves) {
         const entry = book.reserves.find(r => r.underlying === reserve.asset)!;
         expect(entry).toBeDefined();
@@ -80,7 +83,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 market catalog', () => {
 
 describe('HOTFIX-FLOFI-PRODUCTION-RECOVERY-001: Aave governance Pool upgrades after the address-book snapshot', () => {
   const current = { 'eip155:1': '0x4295fe69b3e978eb511e4558b4407ad871612fcb', 'eip155:8453': '0xf248dd0adb01e78043e8a423b8504c8129f11918',
-    'eip155:42161': '0xa6e7d235a5b2fc7811d10669bbe20fa14b658a1e' } as const;
+    'eip155:42161': '0xa6e7d235a5b2fc7811d10669bbe20fa14b658a1e', 'eip155:43114': '0x72573a9876566ba61657af47ee09a40b592099f1' } as const;
   it('pins every mainnet reserve to the Pool implementation and revision now deployed (revision 12)', () => {
     expect(AAVE_V3_ARBITRUM).toMatchObject({ poolImplementation: current['eip155:42161'], poolRevision: 12 });
     expect(AAVE_V3_ETHEREUM).toMatchObject({ poolImplementation: current['eip155:1'], poolRevision: 12 });
@@ -92,14 +95,14 @@ describe('HOTFIX-FLOFI-PRODUCTION-RECOVERY-001: Aave governance Pool upgrades af
   });
   it('accepts an upgrade only from the exact snapshot implementation, with the official executor recorded', () => {
     for (const upgrade of AAVE_V3_POOL_UPGRADES) {
-      expect(AAVE_V3_ADDRESS_BOOK.find(book => book.chain === upgrade.chain)?.poolImplementation).toBe(upgrade.from);
+      expect(BOOKS.find(book => book.chain === upgrade.chain)?.poolImplementation).toBe(upgrade.from);
       expect(upgrade).toMatchObject({ to: current[upgrade.chain as keyof typeof current], revision: 12 });
       expect(upgrade.executor).toMatch(/^0x[0-9a-f]{40}$/);
       expect(aavePoolImplementation(upgrade.chain, upgrade.from)).toBe(upgrade.to);
       // Any other snapshot implementation is never upgraded implicitly: the registry would refuse it (fails closed).
       expect(aavePoolImplementation(upgrade.chain, '0x' + '1'.repeat(40))).toBe('0x' + '1'.repeat(40));
     }
-    expect(AAVE_V3_POOL_UPGRADES.map(u => u.chain).sort()).toEqual(['eip155:1', 'eip155:42161', 'eip155:8453']);
+    expect(AAVE_V3_POOL_UPGRADES.map(u => u.chain).sort()).toEqual(['eip155:1', 'eip155:42161', ...whereAvalanche('eip155:43114'), 'eip155:8453']);
     expect(aavePoolImplementation('eip155:10', '0x' + '2'.repeat(40))).toBe('0x' + '2'.repeat(40));
   });
 });

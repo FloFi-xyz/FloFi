@@ -158,6 +158,7 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'A transaction is still being observed. Check it before continuing.': 'Uma transação ainda está sendo observada. Verifique-a antes de continuar.',
   'The wallet result is unknown. FloFi is observing the network and will not send another request.': 'O resultado da carteira é desconhecido. O FloFi está observando a rede e não enviará outro pedido.',
   'You declined the request in your wallet. Nothing was sent.': 'Recusou o pedido na sua carteira. Nada foi enviado.',
+  'FloFi could not complete its last check, so the signed transaction was not sent. Review the bridge again.': 'A FloFi não conseguiu concluir a última verificação, então a transação assinada não foi enviada. Revise a bridge de novo.',
   'Your wallet returned a different transaction than the reviewed one. It was not broadcast.': 'A sua carteira devolveu uma transação diferente da revista. Ela não foi transmitida.',
   'The transaction is pending on the source network.': 'A transação está pendente na rede de origem.',
   'No transaction is visible yet. Observe again; nothing will be resent.': 'Ainda não há nenhuma transação visível. Observe de novo; nada será reenviado.',

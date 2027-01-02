@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson } from '../src/canonical.js';
 import { CATALOG_SWAP_CHAINS, CATALOG_SWAP_REFERENCE_PAIRS, CATALOG_SWAP_WETH9, catalogSwapKind, catalogSwapMaximumUnits, createCatalogSwapNode, isCatalogSwapNode, isReferencePairSwap,
-  readCatalogSwapNode, type CatalogAssetRef } from '../src/index.js';
+  readCatalogSwapNode, type CatalogAssetRef, whereAvalanche } from '../src/index.js';
 
 const BASE = 'eip155:8453';
 const usdc: CatalogAssetRef = { chain: BASE, address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, officialId: null };
@@ -12,7 +12,7 @@ const swap = (input: CatalogAssetRef, output: CatalogAssetRef, amount = '1000000
 
 describe('BUILD-BASE-001 catalog swaps on Base', () => {
   it('declares Base a catalog-swap network next to Robinhood Chain', () => {
-    expect(CATALOG_SWAP_CHAINS).toEqual(['eip155:4663', 'eip155:8453', 'eip155:42161', 'eip155:1']);
+    expect(CATALOG_SWAP_CHAINS).toEqual(['eip155:4663', 'eip155:8453', 'eip155:42161', 'eip155:1', ...whereAvalanche('eip155:43114')]);
     expect(CATALOG_SWAP_REFERENCE_PAIRS[BASE]).toEqual([usdc.address, weth.address]);
     expect(CATALOG_SWAP_REFERENCE_PAIRS['eip155:4663']).toBeUndefined();
   });

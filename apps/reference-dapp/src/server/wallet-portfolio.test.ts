@@ -10,6 +10,7 @@ import type { Rpc } from './public-testnet-service.ts';
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
 import { CANONICAL_STABLECOINS, decodeAggregate3, encodeAggregate3, ETHEREUM_USDT, MULTICALL3, PORTFOLIO_CHUNK, PORTFOLIO_MAX_TOKENS, portfolioAccounts, portfolioGate, readWalletPortfolio,
   type PortfolioCache, type PortfolioMode, type WalletPortfolioSeams } from './wallet-portfolio.ts';
+import { whereAvalanche, AVALANCHE_REGISTERED } from '@defi-workflow-engine/workflow-contracts';
 
 // Everything here is a closed, in-process fake: no test reaches a public RPC, token list or price feed.
 const OWNER = '0x' + 'ab'.repeat(20), NOW = new Date('2026-11-02T12:00:00.000Z');
@@ -116,7 +117,7 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
     const baseNetwork = portfolio.networks.find(network => network.id === 'base')!;
     expect(baseNetwork).toMatchObject({ status: 'READ', provenance: 'PUBLIC_MAINNET', block: '4660', tokens: 'ALL', uncheckedTokens: 0, code: null, chainId: 8453 });
     expect(portfolio.networks.filter(network => network.id !== 'base').map(network => [network.id, network.status]))
-      .toEqual([['ethereum', 'NOT_ENABLED'], ['arbitrum-one', 'NOT_ENABLED'], ['robinhood', 'NOT_ENABLED']]);
+      .toEqual([['ethereum', 'NOT_ENABLED'], ['arbitrum-one', 'NOT_ENABLED'], ['robinhood', 'NOT_ENABLED'], ...whereAvalanche(['avalanche', 'NOT_ENABLED'])]);
     expect(portfolio.holdings.map(h => [h.symbol, h.units, h.valueUsd])).toEqual([['ETH', '1500000000000000000', '4500.75'],
       ['WETH', '500000000000000000', '1500.25'], ['USDC', '100000000', null]]);
     expect(portfolio.holdings.find(h => h.symbol === 'USDC')!.price).toBeNull();
@@ -188,7 +189,7 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
     expect([...CANONICAL_STABLECOINS].map(([key, value]) => `${key}=${value.asset}/${value.decimals}`).sort()).toEqual([
       'eip155:1:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48=USDC/6', 'eip155:1:0xdac17f958d2ee523a2206206994597c13d831ec7=USDT/6',
       'eip155:42161:0xaf88d065e77c8cc2239327c5edb3a432268e5831=USDC/6', 'eip155:8453:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913=USDC/6',
-      `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${USDC_MINT}=USDC/6`, 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB=USDT/6'].sort());
+      `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${USDC_MINT}=USDC/6`, 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB=USDT/6', ...whereAvalanche('eip155:43114:0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e=USDC/6')].sort());
   });
   it('labels a fixture price and a loopback harness balance as MOCKED test data', async () => {
     const fixture = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, chains: { base: base({}, 10n ** 18n) }, prices: prices({ ETH: '2000' }) }));
@@ -205,7 +206,7 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
         ethereum: { chainId: 8453, native: 1n, balances: {} } } }));
     const status = Object.fromEntries(portfolio.networks.map(n => [n.id, [n.status, n.code]]));
     expect(status).toEqual({ base: ['UNAVAILABLE', 'PUBLIC_RPC_UNAVAILABLE'], 'arbitrum-one': ['READ', null], ethereum: ['UNAVAILABLE', 'WRONG_PROVIDER_CHAIN'],
-      robinhood: ['NOT_ENABLED', 'NETWORK_NOT_ENABLED'] });
+      robinhood: ['NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ...AVALANCHE_REGISTERED ? { avalanche: ['NOT_ENABLED', 'NETWORK_NOT_ENABLED'] } : {} });
     expect(portfolio.holdings.map(h => [h.network, h.symbol, h.units])).toEqual([['Arbitrum One', 'ETH', '2000000000000000000']]);
   });
   it('reads the native balance alone where Multicall3 is absent or the catalog is unavailable, and says so', async () => {
@@ -503,7 +504,7 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: one read per wallet, shared by whoe
     expect(reads(log)).toBe(1);
     expect([...cache.keys()]).toEqual([`evm:${OWNER}`, `solana:${SOL_OWNER}`]);
     expect(both.accounts).toEqual([{ ecosystem: 'evm', address: OWNER }, { ecosystem: 'solana', address: SOL_OWNER }]);
-    expect(both.networks.map(network => network.id)).toEqual(['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana']);
+    expect(both.networks.map(network => network.id)).toEqual(['ethereum', 'base', 'arbitrum-one', 'robinhood', ...whereAvalanche('avalanche'), 'solana']);
     expect(both.holdings.map(holding => holding.symbol)).toEqual(['ETH', 'USDC', 'SOL']);
     expect(alone.holdings).toEqual(both.holdings.slice(0, 2));
     // The same object again, so a valuation kept for the snapshot is kept.
@@ -571,7 +572,7 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: one read per wallet, shared by whoe
   it('a gate that could not answer is an outage; only a deployment that says no is NOT_ENABLED', async () => {
     const outage = await readWalletPortfolio(solo, {}, { ...seams({}), mode: async id => { if (id === 'base') throw new Error('CLOUD_API_UNAVAILABLE'); return 'off'; } });
     expect(outage.networks.map(network => [network.id, network.status, network.code])).toEqual([['ethereum', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ['base', 'UNAVAILABLE', 'PORTFOLIO_NETWORK_GATE_UNAVAILABLE'],
-      ['arbitrum-one', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ['robinhood', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED']]);
+      ['arbitrum-one', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ['robinhood', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ...whereAvalanche(['avalanche', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'])]);
     // Through the deployment's own gate: the API is down, says off, says live, or the runtime was never configured.
     const remote = { API_BASE_URL: 'http://127.0.0.1:9' }, answer = (body: unknown, status = 200) => vi.fn(async () => Response.json(body, { status }));
     try {

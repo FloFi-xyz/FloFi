@@ -7,6 +7,7 @@
  * by this deployment, and each MCP surface's availability (WhatsApp is not live). Nothing here is fetched or executed.
  */
 import type { SiteLanguage } from './site-language';
+import { onAvalanche } from './site-copy';
 
 export type DocInline = string | { readonly code: string } | { readonly strong: string } | { readonly em: string } | { readonly link: string; readonly href: string };
 export type DocBlock =
@@ -463,6 +464,14 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Trocas e liquidez na Uniswap v3, transferências, reservas registradas da Aave V3 e o Cross-chain Router. Fundos reais; nenhuma execução em mainnet foi demonstrada ainda."
           ]
          ],
+         ...onAvalanche([
+          [
+           "Avalanche C-Chain"
+          ],
+          [
+           "Trocas na Uniswap v3, transferências, reservas registradas da Aave V3 e receber USDC por bridge. Fundos reais; nenhuma execução em mainnet foi demonstrada ainda."
+          ]
+         ]),
          [
           [
            "Solana"
@@ -1566,7 +1575,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
         "tone": "info",
         "title": "Taxas, cancelamento e revogação de acesso",
         "text": [
-         "A mesma política de taxas do FloFi vale em todos os canais: a revisão na página de assinatura mostra os custos de rede e a taxa do FloFi, indicando se é cobrada, antes de você confirmar; os canais não cobram taxa extra. Cancele um pedido que ainda não chegou ao fluxo de assinatura do FloFi (peça ao assistente para cancelar, ou toque em Cancelar no Telegram); depois disso, rejeite o pedido na carteira. Remova uma carteira vinculada ou retire pedidos na página Ligações (Connections), desconecte o conector no ChatGPT ou Claude e envie PARAR ao bot do Telegram."
+         "A mesma política de taxas do FloFi vale em todos os canais: a revisão na página de assinatura mostra os custos de rede e, quando é cobrada, a taxa do FloFi, antes de você confirmar; os canais não cobram taxa extra. Cancele um pedido que ainda não chegou ao fluxo de assinatura do FloFi (peça ao assistente para cancelar, ou toque em Cancelar no Telegram); depois disso, rejeite o pedido na carteira. Remova uma carteira vinculada ou retire pedidos na página Ligações (Connections), desconecte o conector no ChatGPT ou Claude e envie PARAR ao bot do Telegram."
         ]
        }
       ]
@@ -2529,6 +2538,14 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Uniswap v3 swaps and liquidity, transfers, registered Aave V3 reserves and the Cross-chain Router. Real funds; no mainnet execution is demonstrated yet."
           ]
          ],
+         ...onAvalanche([
+          [
+           "Avalanche C-Chain"
+          ],
+          [
+           "Uniswap v3 swaps, transfers, registered Aave V3 reserves, and receiving bridged USDC. Real funds; no mainnet execution is demonstrated yet."
+          ]
+         ]),
          [
           [
            "Solana"
@@ -3632,7 +3649,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
         "tone": "info",
         "title": "Fees, cancelling and revoking access",
         "text": [
-         "The same FloFi fee policy applies in every channel: the review in the signing page shows the network costs and the FloFi fee with whether it is charged, before you confirm; channels add no fee. Cancel a request that has not reached your FloFi signing flow yet (ask your assistant to cancel it, or tap Cancel in Telegram); after that, reject the wallet prompt. Remove a linked wallet or withdraw requests on the Connections page, disconnect the connector in ChatGPT or Claude, and send STOP to the Telegram bot."
+         "The same FloFi fee policy applies in every channel: the review in the signing page shows the network costs and, when it is charged, the FloFi fee, before you confirm; channels add no fee. Cancel a request that has not reached your FloFi signing flow yet (ask your assistant to cancel it, or tap Cancel in Telegram); after that, reject the wallet prompt. Remove a linked wallet or withdraw requests on the Connections page, disconnect the connector in ChatGPT or Claude, and send STOP to the Telegram bot."
         ]
        }
       ]

@@ -1103,6 +1103,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     spends: null, receives: null, previous: null, status: 'COMPLETED', reason: null }
     : sequenceContinuing && sequence && continuationStep ? { current: sequence.cursor + 1, total: sequence.steps.length, action: continuationStep.action, network: continuationStep.network,
       spends: continuationSimulation && continuationSimulation.input !== '—' ? continuationSimulation.input : continuationStep.funding?.bound ?? continuationStep.amount,
+      reduced: continuationStep.funding?.reduced && continuationStep.funding.bound ? { from: continuationStep.funding.from, bound: continuationStep.funding.bound, cap: continuationStep.funding.cap } : null,
       receives: continuationSimulation?.result ?? null, payer: continuationSimulation?.destination ? signer : null,
       recipient: continuationSimulation?.destination ? { address: continuationSimulation.destination, own: Boolean(continuationSimulation.destinationOwned) } : null, priceImpact: continuationSimulation?.details.find(({ label }) => label === 'Price impact')?.value ?? null,
       cautions: continuationReview?.warnings.flatMap(({ message }) => RISK_WARNINGS.has(message) ? [message] : []) ?? [],

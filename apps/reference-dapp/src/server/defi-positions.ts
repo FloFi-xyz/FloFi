@@ -10,6 +10,7 @@ import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
 import { aaveMarketReserves } from './aave-market-reads.ts';
 import { createAdmissionLimiter } from './admission-limiter.ts';
 import { isHostedDeployment } from './deployment.ts';
+import { MULTICALL3, rememberingRpc } from './endpoint-memory.ts';
 import { aavePositions, POSITION_EVM_METHODS, uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS, type ValuePositionAsset } from './defi-positions-evm.ts';
 import { orcaPositions, positionCertificates, type PositionCertificates } from './defi-positions-solana.ts';
 import { raydiumPositions } from './raydium-positions.ts';
@@ -120,7 +121,10 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJ
         // Read strictly: a gate that could not answer is an unavailable scan, never a network this deployment switched off.
         const mode = await portfolioGate(id, process.env, signal);
         if (mode === 'off') return snapshotState(uniswap, 'NETWORK_UNAVAILABLE');
-        const rpc = rpcBeforeDeadline(network.rpc(mode, process.env, POSITION_EVM_METHODS), signal);
+        // The manager and the factory are not proxies and their code is pinned; `uniswapPositions` still checks each answer against its pin.
+        const client = network.rpc(mode, process.env, POSITION_EVM_METHODS), { positionManager, factory, codeSha256 } = deployment;
+        const rpc = rpcBeforeDeadline(mode === 'live' ? rememberingRpc(client, { chainId: network.chainId, endpoint: network.endpoint(mode, process.env), chain: true,
+          contracts: { [MULTICALL3]: null, [positionManager]: codeSha256.positionManager, [factory]: codeSha256.factory } }, process.env) : client, signal);
         // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the network's validated catalog decides which pools FloFi can manage; if it cannot be read in time,
         // positions are still shown but no operation is offered.
         const catalog = await budget(network.catalogFor(mode)(network.chain), signal).catch(() => null);

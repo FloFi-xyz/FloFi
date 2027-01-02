@@ -14,6 +14,7 @@ import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { destinationAmounts, explicitInputAsset, explicitOutputAsset, groundExplicitAssets, withoutDestinationAmounts } from './copilot-asset-intent';
 import type { CopilotReply } from './copilot-conversation';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 beforeAll(() => registerFixtureCatalogs());
 afterAll(() => resetNetworkCatalogs());
@@ -77,7 +78,7 @@ describe('P0-2: the reported ETH → 1 USD → USDC conversation', () => {
       expectMainnetOnly(source);
       const destination = s.say('Base')!;
       expect(destination).toMatchObject({ kind: 'CLARIFICATION', text: 'From Base. Which network should it arrive on?',
-        options: ['Solana', 'Arbitrum One', 'Ethereum', 'Robinhood Chain'] });
+        options: ['Solana', 'Arbitrum One', 'Ethereum', 'Robinhood Chain', ...whereAvalanche('Avalanche')] });
       expectMainnetOnly(destination);
       const amount = s.say('Arbitrum One')!;
       expect(amount.kind).toBe('CLARIFICATION');
@@ -199,7 +200,7 @@ describe('BUILD-FLOFI-UX-FIX-003 specialist review follow-up', () => {
   it('a source other than Base or Solana is also asked for its destination among every mainnet', () => {
     const s = new CopilotSession();
     const reply = s.say('Bridge 5 USDC from Arbitrum One', intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', asset: 'USDC', amount: '5' })))!;
-    expect(reply).toMatchObject({ kind: 'CLARIFICATION', text: 'From Arbitrum One. Which network should it arrive on?', options: ['Solana', 'Base', 'Ethereum', 'Robinhood Chain'] });
+    expect(reply).toMatchObject({ kind: 'CLARIFICATION', text: 'From Arbitrum One. Which network should it arrive on?', options: ['Solana', 'Base', 'Ethereum', 'Robinhood Chain', ...whereAvalanche('Avalanche')] });
   });
   it('a destination token FloFi cannot name never moves to another chain as the old chain’s contract', () => {
     const token = '0x' + '12'.repeat(20) + '@18';
@@ -244,7 +245,7 @@ describe('P0-1: the public product never offers a test network', () => {
   it('a bridge from Base asks for the destination among the other mainnets, then authors the certified Router route', () => {
     const s = new CopilotSession();
     const reply = s.say('Bridge 5 USDC from Base', intent.action(act.bridge({ sourceNetwork: 'BASE', asset: 'USDC', amount: '5' })))!;
-    expect(reply).toMatchObject({ kind: 'CLARIFICATION', options: ['Solana', 'Arbitrum One', 'Ethereum', 'Robinhood Chain'] });
+    expect(reply).toMatchObject({ kind: 'CLARIFICATION', options: ['Solana', 'Arbitrum One', 'Ethereum', 'Robinhood Chain', ...whereAvalanche('Avalanche')] });
     expectMainnetOnly(reply);
     expect(s.say('Arbitrum One')).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 5 USDC from Base to Arbitrum via auto slippage 100 bps', command: { type: 'ADD_ROUTER_BRIDGE' } });
   });

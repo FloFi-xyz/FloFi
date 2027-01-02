@@ -16,6 +16,7 @@ vi.mock('../domain/solana-asset-catalog', () => ({ registerSolanaDisplayCatalog:
 
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { prepareCatalogsForText, prepareNetworkCatalogs } from './catalogs';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const NETWORKS = CATALOG_NETWORK_IDENTITIES.map(identity => identity.key), ALL = ['solana', ...NETWORKS];
 const strategy = { version: 2, steps: ALL.map(network => ({ network })) };
@@ -42,7 +43,7 @@ beforeEach(() => { vi.useFakeTimers(); registered.log.length = 0; registered.ref
 afterEach(() => { vi.useRealTimers(); });
 
 describe('prepareNetworkCatalogs', () => {
-  it('the registry has the four catalog networks this test loads', () => { expect([...NETWORKS].sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood']); });
+  it('the registry has the four catalog networks this test loads', () => { expect([...NETWORKS].sort()).toEqual(['arbitrum-one', ...whereAvalanche('avalanche'), 'base', 'ethereum', 'robinhood']); });
 
   it('loads the five named catalogs three at a time and registers them in the original order (before: one after another)', async () => {
     const s = sources(), ms = await virtual(() => prepareNetworkCatalogs(strategy, s.loaders));

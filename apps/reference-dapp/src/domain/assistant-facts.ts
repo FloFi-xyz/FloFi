@@ -62,7 +62,7 @@ function feeParts(workflow: Workflow, context: ReviewContext): Part[] {
   }
   return parts;
 }
-/** FloFi's 0.80% fee basis of the authored workflow, per asset (an estimate before Review: never charged at this time). */
+/** FloFi's 0.80% fee basis of the authored workflow, per asset (an estimate: only a Review whose transaction carries it charges it). */
 export function platformFeeFacts(workflow: Workflow, context: ReviewContext): PlatformFeeFacts {
   const parts = feeParts(workflow, context);
   if (!parts.length) return { rate: FEE_RATE, status: 'NOT_APPLICABLE', amounts: [], recorded: null };

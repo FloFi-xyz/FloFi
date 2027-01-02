@@ -106,6 +106,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   UNIVERSAL_ATTEMPT_ACTIVE_OBSERVE_EXISTING: 'A transaction is still being observed. Check it before continuing.',
   UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING: 'The wallet result is unknown. FloFi is observing the network and will not send another request.',
   UNIVERSAL_REJECTED: 'You declined the request in your wallet. Nothing was sent.', UNIVERSAL_WALLET_REJECTED: 'You declined the request in your wallet. Nothing was sent.',
+  UNIVERSAL_SUBMISSION_CHECK_UNAVAILABLE: 'FloFi could not complete its last check, so the signed transaction was not sent. Review the bridge again.',
   UNIVERSAL_TRANSACTION_CHANGED: 'Your wallet returned a different transaction than the reviewed one. It was not broadcast.',
   UNIVERSAL_TRANSACTION_PENDING: 'The transaction is pending on the source network.', UNIVERSAL_TRANSACTION_NOT_OBSERVED: 'No transaction is visible yet. Observe again; nothing will be resent.',
   UNIVERSAL_AWAITING_SOURCE_FINALITY: 'The deposit is waiting for finality on the source network.',

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAssetCatalog, createEvmNetworkRegistry, defineEvmNetworkProfile, EVM_NETWORK_KEYS, EVM_NETWORKS, executionCapabilityRegistry, networkCapabilities, networkExecutes,
   type EvmNetworkProfile } from '../src/index.js';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const chain = 'eip155:990099', wrapped = `0x${'ab'.repeat(20)}`;
 const asset = (input: object) => ({ chain, chainId: 990099, network: 'Synthetic Chain', stock: null, logoUrl: null, source: { provider: 'test', url: 'https://docs.synthetic.example', officialId: null }, ...input });
@@ -19,8 +20,9 @@ const synthetic: EvmNetworkProfile = { key: 'synthetic', name: 'Synthetic Chain'
 
 describe('the profiles of the current networks', () => {
   it('are exactly what the product had before, written out', () => {
-    expect(EVM_NETWORK_KEYS).toEqual(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
-    expect(EVM_NETWORKS.profiles.map(({ key, name, chain, chainHex, native, wrappedNative, pricing, rpc, explorer, fees, confirmations }) =>
+    expect(EVM_NETWORK_KEYS).toEqual(['ethereum', 'base', 'arbitrum-one', 'robinhood', ...whereAvalanche('avalanche')]);
+    // Avalanche's own profile is written out in `avalanche-network.test.ts`.
+    expect(EVM_NETWORKS.profiles.filter(({ key }) => key !== 'avalanche').map(({ key, name, chain, chainHex, native, wrappedNative, pricing, rpc, explorer, fees, confirmations }) =>
       [key, name, chain, chainHex, native.symbol, native.decimals, native.slip44, wrappedNative, pricing.feed, pricing.coinGecko, rpc.configuration, rpc.alchemy, rpc.endpoint, explorer, fees.model, fees.reserve, confirmations])).toEqual([
       ['ethereum', 'Ethereum', 'eip155:1', '0x1', 'ETH', 18, 60, '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', 'ETH', { platform: 'ethereum', native: 'ethereum' }, 'ETHEREUM', 'eth-mainnet',
         'https://ethereum-rpc.publicnode.com', 'https://etherscan.io', 'L1', 10_000_000_000_000_000n, 3],

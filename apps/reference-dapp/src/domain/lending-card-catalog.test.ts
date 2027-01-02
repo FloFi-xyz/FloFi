@@ -21,6 +21,7 @@ import { setActiveNetworkScope } from './network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -91,11 +92,11 @@ describe('the lending card selects any registered reserve of its market', () => 
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): Solana lending (Kamino Lend, Jupiter Lend) follows the three Aave markets; its
     // catalog is the protocol's own markets (solana-lending-cards.test.ts), never an Aave reserve list.
     const markets = cryptoNetworks('supply', 'mainnet').filter(profile => profile.chain.startsWith('eip155:')).map(profile => profile.network);
-    expect(markets).toEqual(['Base', 'Arbitrum One', 'Ethereum']);
+    expect(markets).toEqual(['Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche')]);
     expect(cryptoNetworks('supply', 'mainnet').filter(profile => !profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.protocol]))
       .toEqual([['Solana', 'kamino-lend'], ['Solana', 'jupiter-lend']]);
-    const wethAddresses = markets.map(network => reserve(network, 'WETH').asset);
-    expect(new Set(wethAddresses).size).toBe(3);
+    const wethAddresses = markets.map(network => reserve(network, network === 'Avalanche' ? 'WETH.e' : 'WETH').asset);
+    expect(new Set(wethAddresses).size).toBe(markets.length);
     for (const network of markets) {
       const catalog = lendingCardCatalog('supply', network, live(market(network)));
       expect(catalog.entries.map(entry => entry.address).sort()).toEqual(lendingReservesFor(network).map(item => item.asset).sort());

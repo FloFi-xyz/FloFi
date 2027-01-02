@@ -15,6 +15,7 @@ import { BASE_TOKEN_LIST_TEXT, baseAsset, baseCatalog } from '../server/base-mai
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 import { editorReducer } from './editor';
 import { setActiveNetworkScope } from './network-scope';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const RECIPIENT = '0x3333333333333333333333333333333333333333';
 beforeAll(() => { registerNetworkCatalog(baseCatalog()); registerNetworkCatalog(officialCatalog()); });
@@ -90,7 +91,7 @@ describe('BUILD-BASE-001 Copilot parity on catalog networks', () => {
     const unnamed = new CopilotSession().say('Send 5 USDC to ' + RECIPIENT, intent.action(act.transfer({ asset: 'USDC', amount: '5', recipient: RECIPIENT })))!;
     // Audit A9: the Ethereum Sepolia and Robinhood Chain Testnet self-transfers are not offered until the owner approves their agent rollout.
     // BUILD-FLOFI-MAINNET-PRODUCT-001: public product offers mainnets only (Solana Devnet is engineering).
-    expect(unnamed).toMatchObject({ kind: 'CLARIFICATION', options: ['Base', 'Arbitrum One', 'Ethereum', 'Solana', 'Robinhood Chain'] });
+    expect(unnamed).toMatchObject({ kind: 'CLARIFICATION', options: ['Base', 'Arbitrum One', 'Ethereum', 'Solana', 'Robinhood Chain', ...whereAvalanche('Avalanche')] });
     const testWords = new CopilotSession().say('Swap 10 USDC for cbBTC on the Base test network', intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'cbBTC', amount: '10' })))!;
     expect(testWords).toMatchObject({ kind: 'CLARIFICATION' });
     expect(testWords.text).toContain('uses real funds');

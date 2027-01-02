@@ -17,10 +17,10 @@ import { SimulateWorkflowCanvas } from './simulate-workflow-canvas';
 import { EditorStageHead } from './editor-chrome';
 import { ExecutionEvidenceDetails } from './execution-evidence-details';
 import { isFinalExecutionResult } from '../domain/execution-result';
-import { refreshableRun } from '../domain/canvas-lifecycle';
+import { refreshableRun, resumableRun } from '../domain/canvas-lifecycle';
 
-import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
-import { CompletedReceipts, SequenceContinuationPanel, WorkflowProgressList, type CompletedStepReceipts, type SequenceContinuation } from './workflow-progress-panel';
+import { STEPS_COMPLETED, workflowPaused, type WorkflowProgressView } from '../domain/workflow-progress';
+import { CompletedReceipts, FundingReduced, SequenceContinuationPanel, WorkflowProgressList, type CompletedStepReceipts, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionFees, ExecutionObservedAmounts, ExecutionResultNotes, ExecutionResultSummary, ExecutionTransactionLinks } from './execution-result-summary';
 import { projectLiveExecutionResult } from '../domain/execution-receipt';
 import { requestIssue } from '../domain/simulation-presentation';
@@ -128,6 +128,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const interactionMessage = currentOperation?.state === 'wallet' ? 'Confirm or decline the reviewed request in your wallet.' : currentOperation?.state === 'submitting' ? currentOperation.intent ? 'The signed order is being sent to the provider. Settlement is not yet confirmed.' : 'The reviewed transaction is being submitted. Confirmation is not yet known.' : null;
   const statusLabel = live ? verifying ? verificationLabel : canContinue ? continuationLabel : result?.label ?? interactionLabel ?? recovery?.label ?? live.label : requesting && !execution.started ? 'Preparing execution…' : view.label;
   const statusMessage = live ? verifying ? verificationMessage : canContinue ? continuationMessage : result?.message ?? interactionMessage ?? recovery?.message ?? live.message : view.message;
+  const paused = result && !verifying && !canContinue ? workflowPaused(props.workflowProgress, live, resumableRun(props.source, live)) : null;
   const detailsOnly = Boolean(props.detailsOnly);
   const chat = useContext(ChatExecutionContext);
   const canvasHosts = useCanvasHostsAction() && detailsOnly;
@@ -158,7 +159,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   // BUILD-FLOFI-PRODUCT-FIX-005 (P01): the dot pulses only while the run is genuinely processing (never when the owner must continue or act).
   const processing = Boolean(live && !canContinue && executionProcessing(live));
   const status = continuation ? null
-    : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
+    : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(paused ? paused.label : statusLabel)}</strong>{paused && <p>{tr(paused.key, ...paused.args)}</p>}<p>{tr(statusMessage)}</p></div>;
   // What needs the owner's attention or action: the same lines in the side summary and in the chat-first status panel.
   const issue = requestIssue({ error: props.source.state.error, failed: requestFailed, ended: isFinalExecutionResult(live), uncertain: Boolean(result), recorded: Boolean(live) });
   const notices = <>
@@ -265,6 +266,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         <CompactRunContext.Provider value={true}>
           {/* What a step ready to sign says is on its card and in its details: here only how far the workflow is, for who cannot see the cards. */}
           {ready ? <p className="sr-only" role="status" data-sequence-step={`${continuation!.current}/${continuation!.total}`} data-continuation-status="READY">{progress && tr(STEPS_COMPLETED, progress.completed, progress.total)}</p> : next}
+          {ready && <FundingReduced reduced={continuation!.reduced}/>}
           {!live && !continuation && !expired && props.workflowRun}
         </CompactRunContext.Provider>
         {connectWallet && stageActions}

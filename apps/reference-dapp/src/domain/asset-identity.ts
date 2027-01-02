@@ -29,11 +29,14 @@ export type VisualMark = { readonly kind: 'image'; readonly src: string } | { re
 
 /** The ETH token mark (ETH and WETH): crisp and square at 12-22px. The Ethereum network badge uses its own mark (`network-registry.ts`). */
 export const ETH_TOKEN_MARK = '/brand/crypto/tokens/eth.svg';
-const USDC_MARK = '/brand/crypto/usdc.png', USDT_MARK = '/brand/crypto/usdt.svg', SOLANA_MARK = '/brand/crypto/solana.svg';
+const USDC_MARK = '/brand/crypto/usdc.png', USDT_MARK = '/brand/crypto/usdt.svg', SOLANA_MARK = '/brand/crypto/solana.svg',
+  /** Avalanche's network and its coin share one mark. */ AVALANCHE_MARK = '/brand/crypto/avalanche.png';
 /** Local brand marks FloFi ships with recorded sources (`public/brand/crypto/sources.md`), by the symbol of a code-pinned asset. */
 const LOCAL_TOKEN_MARKS: Readonly<Record<string, string>> = Object.freeze({
   USDC: USDC_MARK, devUSDC: USDC_MARK, ETH: ETH_TOKEN_MARK, WETH: ETH_TOKEN_MARK, SOL: SOLANA_MARK, WSOL: SOLANA_MARK, USDT: USDT_MARK,
 });
+/** By pinned identity only: unlike the symbols above, these never name a token of a network without a catalog. */
+const PINNED_ONLY_MARKS: Readonly<Record<string, string>> = Object.freeze({ AVAX: AVALANCHE_MARK, WAVAX: AVALANCHE_MARK });
 /**
  * BUILD-FLOFI-PRODUCT-POLISH-006 (P04): Nora Finance's official BRS SVG (`public/brand/crypto/sources.md`), shown only for BRS at the exact
  * addresses Nora's own source pins (the Solana mint and the EVM contract on Ethereum and Base): never for another token named "BRS".
@@ -66,7 +69,7 @@ export const PINNED_ASSET_CATALOGS: readonly AssetCatalog[] = Object.freeze(EVM_
 const assetKey = (chain: string, address: string | null) => `${chain}|${address ?? 'native'}`;
 /** Code-pinned assets of every pinned catalog: their local mark, keyed by `chain|address` (native assets by `chain|native`). */
 const PINNED_MARKS: ReadonlyMap<string, string> = new Map(PINNED_ASSET_CATALOGS.flatMap(catalog => catalog.assets.flatMap(asset => {
-  const src = LOCAL_TOKEN_MARKS[asset.symbol];
+  const src = LOCAL_TOKEN_MARKS[asset.symbol] ?? PINNED_ONLY_MARKS[asset.symbol];
   return src ? [[assetKey(catalog.chain, asset.address), src] as const] : [];
 })));
 /** Registered Aave V3 reserves with a reviewed mark, keyed by `chain|underlying` (lowercase). Never consulted by symbol. */

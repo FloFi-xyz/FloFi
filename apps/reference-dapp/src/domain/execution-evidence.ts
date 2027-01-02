@@ -11,6 +11,7 @@ import { isUniswapPositionRecord, simulationAmount } from './simulation-presenta
 import { quoteDecimals } from './public-testnet-swap';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { shellChainLabel } from './product-shell';
+import { refusedUnsent } from './financial-run-status';
 import { solanaNotSubmittedReason } from './solana-refusal';
 import { orcaLiquidityFeeAuthorization, type SolanaFeeAuthorization, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
@@ -227,6 +228,11 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         } else { fee(attempt.step, route.sourceChain, attempt.transactionHash, attempt.feeLamports, 9, 'SOL'); }
         if (supersededUnsent(attempt, review.commitment)) detail('Earlier request not sent (re-quoted)', `${attempt.step} · ${attempt.note ?? 'CANCELLED'}`);
         else failure(attempt.step, attempt.state, attempt.transactionHash, attempt.note ?? undefined);
+        // KAN-158: why a Solana deposit was not sent, as every other Solana request says it.
+        if (attempt.ecosystem === 'SOLANA' && attempt === record.attempts.at(-1) && refusedUnsent(attempt) && !op(attempt.step).note) {
+          const reason = solanaNotSubmittedReason(attempt.note, attempt.walletChange);
+          if (reason) { op(attempt.step).note = reason.text; op(attempt.step).noteArgs = reason.args; }
+        }
       }
       identifier('DEPOSIT', 'Provider reference · Order ID', route.order.orderId);
       identifier('destination', 'Destination transaction', record.destination?.transactionHash, 'transaction', route.destinationChain);

@@ -20,12 +20,12 @@ export const portugueseProductFix002: Readonly<Record<string, string>> = {
   'FloFi cannot prepare actions for Uniswap positions on this network yet. You can manage it on Uniswap; nothing was sent.':
     'A FloFi ainda não prepara ações para posições da Uniswap nesta rede. Você pode gerenciá-la na Uniswap; nada foi enviado.',
   // P06: what happened, whether funds moved and what to do now.
-  'No transaction from this run was sent, so no funds moved. Review the workflow again and sign when you are ready.':
-    'Nenhuma transação desta execução foi enviada, então nenhum fundo foi movimentado. Revise o fluxo de novo e assine quando estiver pronto.',
-  'You declined the request in your wallet, so nothing was sent and no funds moved. Nothing is retried automatically. Review the workflow again and sign when you are ready.':
-    'Você recusou o pedido na sua carteira, então nada foi enviado e nenhum fundo foi movimentado. Nada é repetido automaticamente. Revise o fluxo de novo e assine quando estiver pronto.',
-  'The request expired before the network included it and can no longer execute, so no funds moved and no network fee was charged. Refresh the quote and sign again if you still want it.':
-    'O pedido expirou antes de a rede incluí-lo e não pode mais ser executado, então nenhum fundo foi movimentado e nenhuma taxa de rede foi cobrada. Atualize a cotação e assine de novo se ainda quiser.',
+  'This request was not sent, so it moved no funds. Review it again and sign when you are ready.':
+    'Este pedido não foi enviado e não movimentou fundos. Revise de novo e assine quando estiver pronto.',
+  'You declined the request in your wallet, so it was not sent and moved no funds. Nothing is retried automatically. Review it again and sign when you are ready.':
+    'Você recusou o pedido na carteira. Ele não foi enviado e não movimentou fundos. Nada é repetido automaticamente. Revise de novo e assine quando estiver pronto.',
+  'The request expired before the network included it and can no longer execute. It moved no funds and cost no network fee. Refresh the quote and sign again if you still want it.':
+    'O pedido expirou antes de a rede incluí-lo e não pode mais ser executado. Ele não movimentou fundos nem custou taxa de rede. Atualize a cotação e assine de novo se ainda quiser.',
   'The transaction reached the network but was reverted, so the amount did not move. The network fee for the attempt was still charged. Review the workflow before you try again.':
     'A transação chegou à rede, mas foi revertida, então o valor não foi movimentado. A taxa de rede da tentativa foi cobrada mesmo assim. Revise o fluxo antes de tentar de novo.',
   'FloFi cannot yet confirm whether the transaction executed, so the outcome is still unverified. Do not sign it again: FloFi keeps checking the network. Check the transaction status for the latest.':

@@ -97,7 +97,7 @@ describe('A05: the engine reads the current revision\'s simulation facts', () =>
     const costs = session('CURRENT').say('gas?', intent.question('MARKET_DATA'))!;
     expect(costs.text).not.toContain('0.0001');
     expect(session('CURRENT').say('what are the fees for this', intent.question('MARKET_DATA'))!.text)
-      .toBe('Estimated costs in the current simulation: Maximum network fee: 0.0001 ETH. FloFi fee: 0.80% (0.04 USDC), not charged at this time.');
+      .toBe('Estimated costs in the current simulation: Maximum network fee: 0.0001 ETH. FloFi fee: 0.80%, not charged in this Review.');
   });
   it('a Review whose own transaction carries the fee says it is collected there, in the answer and in the context card', () => {
     const s = session('CURRENT'), d = details('CURRENT');

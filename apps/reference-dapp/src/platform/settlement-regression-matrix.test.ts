@@ -115,7 +115,7 @@ function markdown() {
     'Regenerate with `FLOFI_WRITE_SETTLEMENT_MATRIX=1 pnpm exec vitest run apps/reference-dapp/src/platform/settlement-regression-matrix.test.ts`.',
     'Offline evidence only (MOCKED chains and closed replays); it is not proof of public execution.', '',
     '| Action / adapter | Networks | Settlement proof | Finality | Regression suites |', '| --- | --- | --- | --- | --- |',
-    ...matrix().map(({ key, chains, settlement }) => `| \`${key.replace('|', '` / `')}\` | ${chains.join(', ')} | ${cell(settlement!.proof)} | ${cell(settlement!.finality)} | ${settlement!.suites.map(s => '`' + s + '`').join('<br>')} |`),
+    ...matrix().map(({ key, chains, settlement }) => ({ key, settlement, chains: chains.filter(chain => chain !== 'eip155:43114') /* the document states the default build */ })).map(({ key, chains, settlement }) => `| \`${key.replace('|', '` / `')}\` | ${chains.join(', ')} | ${cell(settlement!.proof)} | ${cell(settlement!.finality)} | ${settlement!.suites.map(s => '`' + s + '`').join('<br>')} |`),
     '', '## Propagation', '', '| Surface | Rule | Suites |', '| --- | --- | --- |',
     ...PROPAGATION.map(([surface, rule, ...suites]) => `| ${surface} | ${cell(rule)} | ${suites.map(s => '`' + s + '`').join('<br>')} |`), ''].join('\n');
 }
