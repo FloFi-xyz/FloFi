@@ -59,8 +59,9 @@ browser uses the person's own Privy session, and the public app id.
 - After `PAID` the server reads the network for a transfer of that asset to that wallet, after the block where the purchase began, from a transaction the
   wallet neither sent nor paid for. If the provider named a transaction of that network, only that one is the delivery. If not, an amount has to be believable for what was paid (2.50 to 25 reais for
   each USDC, fees included: a filter, not a rate). One that fits is the delivery. With several, FloFi says that it cannot tell, and points to the Portfolio.
-- Nothing is decided on a read that left something out: a transaction a node lists and does not have yet, blocks not reached, or the newest 60 blocks of Base, which are read again the next time.
-- The search waits 15 s, then longer, up to 30 min, for a day. The page and the worker share one lease, so each read is made once. A page gets its answer first and the network is read after it.
+- A transaction that a node lists and does not have yet is read again, and so are the newest 60 blocks of Base. Once one fits, FloFi looks on for a good stretch (about three days of Base with a wide RPC) before it
+  calls it the only one. What comes later than that is not waited for.
+- The search waits 15 s, then longer, up to 30 min, for a day. A network that does not answer is asked for a week. The page and the worker share one lease, so each read is made once. A page gets its answer first and the network is read after it.
 - On delivery the Portfolio and the unified balance are read again, and a Telegram chat linked to the account (not to one wallet alone) hears of it once, without the amount. A chat that was idle hears it in the language of `FLOFI_CHANNEL_LANGUAGE`. Until then the purchase has a line of its own and is in no balance.
 
 ## Limits to know

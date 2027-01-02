@@ -29,8 +29,8 @@ afterAll(async () => { await test?.drop(); });
 beforeEach(async () => { clock = T0; await test.db.query('DELETE FROM flofi_accounts'); for (const id of [ANA, BIA]) await test.db.query("INSERT INTO flofi_accounts (tenant_id,account_id) VALUES ('default',$1)", [id]); });
 
 function setup(environment: 'production' | 'sandbox' = 'production') {
-  const store = createRampStore(test.db, TENANT), chain: { found: Delivery[]; fails: boolean; head: number; whole: boolean } = { found: [], fails: false, head: 2_000, whole: true }, lines: string[] = [];
-  const reader = { position: vi.fn(async () => chain.head - 1_000), read: vi.fn(async (_: unknown, { from, fits }: DeliveryWatch) => { if (chain.fails) throw new Error('PUBLIC_RPC_UNAVAILABLE'); return { found: chain.found.filter(item => item.position >= from && fits(BigInt(item.amount), item.tx)), through: chain.head, whole: chain.whole }; }) } satisfies DeliveryReader;
+  const store = createRampStore(test.db, TENANT), chain: { found: Delivery[]; fails: boolean; head: number } = { found: [], fails: false, head: 2_000 }, lines: string[] = [];
+  const reader = { position: vi.fn(async () => chain.head - 1_000), read: vi.fn(async (_: unknown, { from, fits }: DeliveryWatch) => { if (chain.fails) throw new Error('PUBLIC_RPC_UNAVAILABLE'); return { found: chain.found.filter(item => item.position >= from && fits(BigInt(item.amount), item.tx)), through: chain.head }; }) } satisfies DeliveryReader;
   const service = createRampService({ store, reader, ramps: [{ provider: rampProvider(PRIVY_MOONPAY)!, environment }], now: () => new Date(clock), log: (event, fields) => lines.push(JSON.stringify({ event, ...fields })) });
   const paid = async (n: number, over = {}) => { const { id } = await service.start(ANA, key(n), ask(over), anas); await service.bind(ANA, id, `ses-${n}`); return service.report(ANA, id, { signal: 'PAID', transaction: null }); };
   /** What a page reads, after the look it causes: the action answers first and looks then. */
@@ -85,9 +85,17 @@ describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001 (PostgreSQL)', { timeout: 60_000 }, (
     const { chain, paid, list } = setup(); await paid(1); chain.found = [at(8, '1'), at(9, '5000000000')]; expect((await list())[0]).toMatchObject({ state: 'PAID', received: null, code: null });
     chain.found = [at(8, '1'), at(1, '88000000', 0, 2_400)]; chain.head = 3_000; clock += 16_000; expect((await list())[0]).toMatchObject({ state: 'DELIVERED', received: '88000000', tx: hash(1) });
   });
-  it('decides nothing on a read that left something out, keeps what it saw in sight, and uses it at the last look', async () => {
-    const { chain, paid, list, reader } = setup(); await paid(1); chain.found = [at(1)]; chain.whole = false; expect((await list())[0]).toMatchObject({ state: 'PAID', received: null }); clock += 16_000; await list(); expect(reader.read.mock.calls.at(-1)![1].from).toBeLessThanOrEqual(1_500);
-    for (let n = 0; n < 60; n++) { clock += 30 * 60_000; await list(); } expect((await list())[0]).toMatchObject({ state: 'DELIVERED', received: '88000000' });
+  it('is not given up because the network did not answer, and is once it did not for a week', async () => {
+    const { chain, paid, list } = setup(); await paid(1); chain.fails = true; for (let day = 0; day < 3; day++) { clock += 86_400_000; await list(); } expect((await list())[0]).toMatchObject({ state: 'PAID', code: null });
+    chain.fails = false; chain.found = [at(1)]; clock += 31 * 60_000; expect((await list())[0]).toMatchObject({ state: 'DELIVERED', received: '88000000' });
+    await test.db.query('DELETE FROM ramp_operations'); const lost = setup(); await lost.paid(2); lost.chain.fails = true; clock += 7 * 86_400_000; await lost.list(); expect((await lost.list())[0]).toMatchObject({ state: 'PAID', code: 'RAMP_DELIVERY_NOT_SEEN' });
+  });
+  it('says so, and frees the wallet, where nothing here ever looked for it', async () => {
+    const { paid, service } = setup(); await paid(1); const shown = async () => (await service.overview(ANA, anas, null)).operations[0]!; clock += 7 * 86_400_000; expect((await shown()).code).toBeNull(); clock += 2 * 86_400_000; expect(await shown()).toMatchObject({ state: 'PAID', code: 'RAMP_DELIVERY_NOT_SEEN' }); expect(await code(service.start(ANA, key(2), ask(), anas))).toBe('OK');
+  });
+  it('is not held back by another purchase that this transfer cannot be of', async () => {
+    const { chain, service, list } = setup(), small = await service.start(ANA, key(1), ask({ amount: '50.00' }), anas); await service.bind(ANA, small.id, 'ses-1'); await service.cancel(ANA, small.id); const big = await service.start(ANA, key(2), ask({ amount: '5000.00' }), anas); await service.bind(ANA, big.id, 'ses-2');
+    for (const { id } of [small, big]) await service.report(ANA, id, { signal: 'PAID', transaction: null }); chain.found = [at(1, '900000000')]; await list(); clock += 16_000; expect((await list()).find(({ id }) => id === big.id)).toMatchObject({ state: 'DELIVERED', received: '900000000' });
   });
   it('waits for the very transaction the provider named, whatever else arrives', async () => {
     const { chain, service, list } = setup(), { id } = await service.start(ANA, key(1), ask(), anas); await service.bind(ANA, id, 'ses-1'); await service.report(ANA, id, { signal: 'PAID', transaction: hash(7) }); chain.found = [at(1)];
@@ -145,12 +153,12 @@ describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001 (PostgreSQL)', { timeout: 60_000 }, (
     expect(await rampSweep({}, test.db, TENANT, { info: () => undefined, warn: () => undefined })).toMatchObject({ disabled: 'RAMP_NOT_ENABLED' });
   });
   it('sends a message Telegram did not take yet again, and says what became of each', async () => {
-    const { chain, paid, reader } = setup(), lines: string[] = [], answers = [{ queued: true, code: null, report: { sent: 0, failed: 0, skipped: 0, retrying: 1, uncertain: 0 } }, { queued: true, code: 'SUBSCRIBER_DUPLICATE', report: { sent: 1, failed: 0, skipped: 0, retrying: 0, uncertain: 0 } }], send = vi.fn(async () => answers[Math.min(send.mock.calls.length - 1, 1)]!);
+    const { chain, paid, reader } = setup(), lines: string[] = [], answers = [{ queued: true, code: null, report: { sent: 0, failed: 0, skipped: 0, retrying: 1, uncertain: 0 } }, { queued: true, code: 'SUBSCRIBER_DUPLICATE', report: { sent: 0, failed: 0, skipped: 0, retrying: 0, uncertain: 0 } }, { queued: true, code: 'SUBSCRIBER_DUPLICATE', report: { sent: 1, failed: 0, skipped: 0, retrying: 0, uncertain: 0 } }], send = vi.fn(async () => answers[Math.min(send.mock.calls.length - 1, 2)]!);
     await paid(1); chain.found = [at(1)]; const chat = `chc_${'d'.repeat(26)}`; await test.db.query("INSERT INTO channel_conversations (tenant_id,conversation_id,channel,business_id,subject_digest) VALUES ('default',$1,'TELEGRAM','bot',decode(repeat('cd',32),'hex'))", [chat]);
     await test.db.query("INSERT INTO automation_account_notification_targets (tenant_id,account_id,channel,conversation_id,linked_at,expires_at) VALUES ('default',$1,'TELEGRAM',$2,$3,$3::timestamptz+interval '90 days')", [ANA, chat, new Date(clock - 1_000)]);
     const parts = await rampSweep({ FLOFI_RAMP_PRIVY_MOONPAY: 'sandbox', FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3000' }, test.db, TENANT, { info: (event, fields) => { if (event === 'ramp.notification_attempted') lines.push(`${String(fields?.status)} ${String(fields?.code ?? '-')}`); }, warn: () => undefined }, { reader, notifier: { channel: 'TELEGRAM', send }, now: () => new Date(clock) });
     if ('disabled' in parts) throw new Error(parts.disabled); expect(parts.messages).toBe('TELEGRAM');
-    for (let pass = 0; pass < 3; pass++) await parts.sweep(); expect(lines).toEqual(['RETRYING -', 'QUEUED SUBSCRIBER_DUPLICATE']); expect(send).toHaveBeenCalledTimes(2);
+    for (let pass = 0; pass < 4; pass++) await parts.sweep(); expect(lines).toEqual(['RETRYING -', 'RETRYING SUBSCRIBER_DUPLICATE', 'QUEUED SUBSCRIBER_DUPLICATE']); expect(send).toHaveBeenCalledTimes(3);
   });
   it('a network that does not answer holds back neither the other one nor the rest of its own schedule', async () => {
     const SOL = 'So11111111111111111111111111111111111111112', { service, chain, reader, store } = setup(), both: readonly AccountWallet[] = [...anas, ...bias, { namespace: 'solana', address: SOL, label: 'Sol' }];

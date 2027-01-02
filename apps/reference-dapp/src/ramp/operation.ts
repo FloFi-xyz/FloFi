@@ -38,6 +38,8 @@ export const CREATED_TTL_MS = HOUR, AWAITING_TTL_MS = 24 * HOUR, PROCESSING_TTL_
 const TTL: Readonly<Partial<Record<RampState, number>>> = { CREATED: CREATED_TTL_MS, AWAITING_PAYMENT: AWAITING_TTL_MS, PROCESSING: PROCESSING_TTL_MS };
 /** For how long a payment the provider confirmed is looked for on the network. */
 export const DELIVERY_WATCH_MS = 24 * HOUR;
+/** For how long it goes on when the network did not answer: nothing is given up on a read that failed. */
+export const UNREAD_WATCH_MS = 7 * 24 * HOUR;
 /** How long a purchase is kept after its last change. */
 export const RAMP_KEPT_DAYS = 180;
 /** Whether time alone ended it. */

@@ -32,7 +32,8 @@ export const closeAddFunds = (): void => { if (shown.open) publish({ ...shown, o
 export function returnFromFunds(): void {
   const back = opener;
   opener = null;
-  requestAnimationFrame(() => { const active = document.activeElement; if (!active || active === document.body || !active.isConnected) (back?.isConnected ? back : document.getElementById('appv2-main'))?.focus({ preventScroll: true }); });
+  // What is behind a drawer that closed is still on the page and takes no focus.
+  requestAnimationFrame(() => { const active = document.activeElement; if (!active || active === document.body || !active.isConnected) (back?.isConnected && !back.closest('[inert]') ? back : document.getElementById('appv2-main'))?.focus({ preventScroll: true }); });
 }
 export const useAddFunds = (): Shown => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => shown, () => CLOSED);
 
@@ -125,6 +126,13 @@ export const learnPurchase = (scope: string | null, view: RampView, url?: string
   if (overview) learn(scope, { overview: { ...overview, operations: [view, ...overview.operations.filter(item => item.id !== view.id)] }, ...url ? { pages: { ...pages, [view.id]: url } } : {} }); };
 /** One look, kept. */
 export const lookAgain = async (ramp: PrivyRamp | null, scope: string | null, again = false): Promise<void> => learn(scope, { overview: await followPurchases(ramp, ramps(scope).overview?.operations ?? [], scope, again), failure: null });
+/** Asks the provider about one purchase, because the person did. Throws when it did not answer: no news is an answer, and silence is not. */
+export async function checkPurchase(ramp: PrivyRamp | null, item: RampView, scope: string | null): Promise<void> {
+  if (!ramp || !item.reference) throw new Error('RAMP_STATUS_UNAVAILABLE');
+  const report = await ramp.status(item.test ? 'sandbox' : 'production', item.reference);
+  if (report && report.signal !== item.state) await settled(reportRamp(item.id, report, scope));
+  learn(scope, { overview: await readRamps(scope), failure: null });
+}
 /** Cancels a purchase nobody paid. The provider is asked first: one that was paid meanwhile goes on instead. */
 export async function giveUp(ramp: PrivyRamp | null, item: RampView, scope: string | null): Promise<void> {
   await lookAgain(ramp, scope).catch(() => undefined);

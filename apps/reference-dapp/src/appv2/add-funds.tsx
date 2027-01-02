@@ -10,16 +10,16 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { CopyValue } from '../components/copy-value';
+import { signInHref } from '../components/flofi-wallet-continue';
 import { formatTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { useLocale } from '../i18n/locale';
 import { createPrivyRamp, type PrivyRamp } from '../ramp/privy-moonpay';
 import { PRIVY_MOONPAY } from '../ramp/providers';
 import { fiatText } from '../ramp/text';
 import type { RampView } from '../ramp/views';
-import { canCheckAgain, closeAddFunds, followDelay, forgetArrived, giveUp, learnPurchase, loadRamps, lookAgain, needsAttention, openAddFunds, paymentPage, paymentWindow, quoteOf, ramps, returnFromFunds, shownMoney, startPurchase, typedMoney, underWay, unresolved, useAddFunds, useRamps, type Asked } from '../state/add-funds';
+import { canCheckAgain, checkPurchase, closeAddFunds, followDelay, forgetArrived, giveUp, learnPurchase, loadRamps, lookAgain, needsAttention, openAddFunds, paymentPage, paymentWindow, quoteOf, ramps, returnFromFunds, shownMoney, startPurchase, typedMoney, underWay, unresolved, useAddFunds, useRamps, type Asked } from '../state/add-funds';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { Icon, paths } from './icons';
-import { signInHere } from './paths';
 import { revalidatePortfolio } from './portfolio-store';
 import { Waiting } from './waiting';
 import styles from './add-funds.module.css';
@@ -34,6 +34,11 @@ const START_FAILED = 'The purchase couldn’t start. You weren’t charged. Try 
 /** Everything this dialog may say from a table, for the catalog's test. */
 export const SPOKEN: readonly string[] = [...Object.values(SAID), START_FAILED, READ_FAILED, NO_NEWS, CHECK_FAILED, CANCEL_FAILED, FOLLOW_SIGN_IN];
 
+/** Signing in again, also where FloFi's own session goes on and only the provider's ended: without `reauth` the sign-in page would send the person straight back. */
+const signInAgain = (): string => signInHref(typeof location === 'undefined' ? null : location.pathname, true);
+const NEEDS_SIGN_IN: ReadonlySet<string> = new Set(['RAMP_SIGN_IN_REQUIRED', 'ACCOUNT_SESSION_REQUIRED']);
+/** How long the provider's part of the page may take to be ready before it counts as not answering. */
+const READY_MS = 10_000;
 /** Whether this page may offer it: a provider is on, and the person is signed in to a FloFi account. */
 export function useFundsOffered(): boolean {
   const { addFunds, accountPresence } = useProductBootstrap();
@@ -102,10 +107,12 @@ function Dialog({ prefill, first, ramp, signedOut, scope, connected }: DialogPro
   const dialog = useRef<HTMLDialogElement>(null), heading = useRef<HTMLHeadingElement>(null), ids = { title: useId(), amount: useId(), route: useId(), wallet: useId(), note: useId(), said: useId() };
   const [read, setRead] = useState(false), [picked, setPicked] = useState<string | null | undefined>(first ?? undefined);
   const [typed, setTyped] = useState(prefill.amount === null ? '' : shownMoney(prefill.amount, lang)), [left, setLeft] = useState(false), [routeId, setRouteId] = useState(prefill.routeId), [walletAt, setWalletAt] = useState<string | null>(null);
-  const [checked, setChecked] = useState<Checked | null>(null), [again, setAgain] = useState(0), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null), [note, setNote] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Checked | null>(null), [again, setAgain] = useState(0), [working, setWorking] = useState<string | null>(null), [problem, setProblem] = useState<string | null>(null), [noted, setNoted] = useState<{ readonly of: string; readonly text: string } | null>(null);
+  /** What is being done, and what is said of it, belong to the view they were asked in: the form or one purchase. */
+  const begin = (of: string) => { setWorking(of); setNoted(null); }, end = (of: string) => setWorking(now => now === of ? null : now);
   const press = useRef<string | null>(null), mounted = useRef(true), pressedAt = useRef<EventTarget | null>(null);
   useEffect(() => { mounted.current = true; const element = dialog.current; if (element && !element.open) { element.showModal(); heading.current?.focus(); } return () => { mounted.current = false; }; }, []);
-  const load = useCallback(() => { void loadRamps(scope).then(() => { if (mounted.current) setRead(true); }); }, [scope]);
+  const load = useCallback(() => { setRead(false); void loadRamps(scope).then(() => { if (mounted.current) setRead(true); }); }, [scope]);
   useEffect(load, [load]);
 
   const provider = overview?.providers.find(item => item.id === PRIVY_MOONPAY) ?? null, route = provider?.routes.find(item => item.id === routeId) ?? provider?.routes.find(item => overview!.wallets.some(wallet => wallet.ecosystem === item.ecosystem)) ?? provider?.routes[0] ?? null;
@@ -118,13 +125,16 @@ function Dialog({ prefill, first, ramp, signedOut, scope, connected }: DialogPro
   // Once it is on screen it stays there, also when it is over.
   useEffect(() => { if (picked === undefined && chosen) setPicked(chosen); }, [picked, chosen]);
   // What the person pressed is gone with the view it was in: focus goes to the title of the next one.
-  const view = shown?.id ?? 'form', drawn = useRef(view);
+  const view = shown?.id ?? 'form', busy = working === view, note = noted?.of === view ? noted.text : null, drawn = useRef(view);
   useEffect(() => { if (drawn.current !== view) { drawn.current = view; heading.current?.focus(); } }, [view]);
+  // So is a button that gave way to another one in the same view ("Try again").
+  useEffect(() => { if (dialog.current?.open && document.activeElement === document.body) heading.current?.focus({ preventScroll: true }); });
 
   // One question for one purchase, after the typing stops. A later one takes the place of the one before.
   useEffect(() => {
     press.current = null;
-    if (!askedKey || !asked || !ramp || shown || signedOut) { setChecked(null); return; }
+    if (!askedKey || !asked || shown || signedOut) { setChecked(null); return; }
+    if (!ramp) { setChecked({ of: askedKey, status: 'CHECKING' }); const late = setTimeout(() => setChecked({ of: askedKey, status: 'UNAVAILABLE' }), READY_MS); return () => clearTimeout(late); }
     const abort = new AbortController(), timer = setTimeout(() => { void quoteOf(ramp, asked, abort.signal).then(({ status }) => { if (!abort.signal.aborted) setChecked({ of: askedKey, status }); }, (cause: Error) => { if (!abort.signal.aborted) { setChecked({ of: askedKey, status: 'UNAVAILABLE' }); setProblem(cause.message); } }); }, 600);
     setChecked({ of: askedKey, status: 'CHECKING' }); setProblem(null);
     return () => { clearTimeout(timer); abort.abort(); };
@@ -137,7 +147,7 @@ function Dialog({ prefill, first, ramp, signedOut, scope, connected }: DialogPro
     // In the press itself, or the browser refuses the window.
     const page = paymentWindow();
     if (!page) { setProblem('RAMP_POPUP_BLOCKED'); return; }
-    setBusy(true); setProblem(null); press.current ??= crypto.randomUUID();
+    begin('form'); setProblem(null); press.current ??= crypto.randomUUID();
     try {
       const { view: bought, url } = await startPurchase(ramp, asked, press.current, page, scope, `${window.location.origin}/app/dashboard`);
       learnPurchase(scope, bought, url);
@@ -146,17 +156,19 @@ function Dialog({ prefill, first, ramp, signedOut, scope, connected }: DialogPro
       if (!mounted.current) return;
       const code = (cause as Error).message; setProblem(code);
       if (code === 'RAMP_ALREADY_OPEN') load();
-    } finally { press.current = null; if (mounted.current) setBusy(false); }
+    } finally { press.current = null; if (mounted.current) end('form'); }
   }
-  const pick = (id: string | null) => { setPicked(id); setProblem(null); setNote(null); };
+  const pick = (id: string | null) => { setPicked(id); setProblem(null); setNoted(null); };
   /** What a button of a purchase did, or that it did nothing: never silence. */
   async function act(item: RampView, work: () => Promise<void>, failed: string, unchanged: string | null) {
-    setBusy(true); setNote(null);
-    try { await work(); const now = ramps(scope).overview?.operations.find(known => known.id === item.id); if (mounted.current) setNote(unchanged && now?.state === item.state && now.code === item.code ? unchanged : null); }
-    catch { if (mounted.current) setNote(failed); } finally { if (mounted.current) setBusy(false); }
+    const say = (text: string | null) => { if (mounted.current) setNoted(text === null ? null : { of: item.id, text }); };
+    begin(item.id);
+    try { await work(); const now = ramps(scope).overview?.operations.find(known => known.id === item.id); say(unchanged && now?.state === item.state && now.code === item.code ? unchanged : null); }
+    catch { say(failed); } finally { if (mounted.current) end(item.id); }
   }
   const rest = (overview?.operations ?? []).filter(item => item.id !== shown?.id && item.state !== 'CREATED'), others = rest.filter(item => underWay(item) || unresolved(item)), over = rest.filter(item => !others.includes(item));
   const wrong = left && typed.trim() !== '' && amount === null, said = problem ? SAID[problem] ?? START_FAILED : wrong ? 'Enter an amount in reais, such as {0}.' : verdict === 'NOT_OFFERED' ? SAID.RAMP_METHOD_NOT_OFFERED! : verdict === 'UNAVAILABLE' ? SAID.RAMP_QUOTE_UNAVAILABLE! : signedOut ? SAID.RAMP_SIGN_IN_REQUIRED! : null;
+  const loading = !read && !shown, missing = !shown && !loading && provider !== null && wallets.length === 0;
   const spoken = said && tr(said, lang === 'PT' ? '1.000,50' : '1,000.50'), followed = shown && stateOf(shown, paymentPage(shown.id, pages) !== null);
 
   return <dialog ref={dialog} className={styles.dialog} aria-labelledby={ids.title} data-appv2-layer="" onClose={event => { if (event.target === event.currentTarget) close(); }} onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); close(); }}
@@ -164,23 +176,23 @@ function Dialog({ prefill, first, ramp, signedOut, scope, connected }: DialogPro
     <div className={styles.sheet}>
       <div className={styles.head}><h2 ref={heading} id={ids.title} tabIndex={-1}>{tr('Add funds')}</h2><button type="button" className={styles.close} aria-label={tr('Close')} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button></div>
       {/* One region for all that changes by itself, there from the start, so a screen reader hears it. */}
-      <p className={styles.srOnly} role="status">{shown && followed ? `${tr(followed.text, shown.received ? received(shown, lang) : '', shown.route.networkName)} ${note ? tr(note) : ''}` : spoken}</p>
-      {failure && !overview ? <><p className={styles.problem}>{tr(SAID[failure] ?? READ_FAILED)}</p><button type="button" className={styles.secondary} onClick={load}>{tr('Try again')}</button></>
-        : !overview || !read && !shown ? <p><Waiting>{tr('Loading…')}</Waiting></p>
-        : shown ? <Purchase item={shown} page={paymentPage(shown.id, pages)} busy={busy} note={note} signedOut={signedOut} onCancel={() => void act(shown, () => giveUp(ramp, shown, scope), CANCEL_FAILED, null)} onCheck={() => void act(shown, () => lookAgain(ramp, scope, true), CHECK_FAILED, NO_NEWS)} onNew={provider ? () => pick(null) : null}/>
+      <p className={styles.srOnly} role="status">{shown && followed ? `${tr(followed.text, shown.received ? received(shown, lang) : '', shown.route.networkName)} ${note ? tr(note) : ''}` : loading ? tr('Loading…') : failure && !overview ? tr(SAID[failure] ?? READ_FAILED) : !provider ? tr(SAID.RAMP_NOT_ENABLED!) : missing ? tr('No {0} wallet is linked to your account.', route?.networkName ?? '') : spoken}</p>
+      {loading ? <p><Waiting>{tr('Loading…')}</Waiting></p>
+        : !overview ? <><p className={styles.problem}>{tr(failure ? SAID[failure] ?? READ_FAILED : READ_FAILED)}</p>{failure && NEEDS_SIGN_IN.has(failure) ? <a className={styles.primary} href={signInAgain()}>{tr('Sign in again')}</a> : <button type="button" className={styles.secondary} onClick={load}>{tr('Try again')}</button>}</>
+        : shown ? <Purchase item={shown} page={paymentPage(shown.id, pages)} busy={busy} note={note} signedOut={signedOut} onCancel={() => void act(shown, () => giveUp(ramp, shown, scope), CANCEL_FAILED, null)} onCheck={() => void act(shown, () => checkPurchase(ramp, shown, scope), CHECK_FAILED, NO_NEWS)} onNew={provider ? () => pick(null) : null}/>
         : !provider ? <p>{tr(SAID.RAMP_NOT_ENABLED!)}</p>
         : <form className={styles.form} onSubmit={event => { event.preventDefault(); setLeft(true); void buy(); }}>
           {provider.test && <p className={styles.test}>{tr('Test mode: no money or USDC moves.')}</p>}
           <label className={styles.field} htmlFor={ids.amount}><span>{tr('Amount in reais')}</span><span className={styles.money}><i aria-hidden="true">R$</i>
-            <input id={ids.amount} inputMode="decimal" autoComplete="off" placeholder="0,00" value={typed} disabled={busy} aria-invalid={wrong || undefined} aria-describedby={`${ids.said} ${ids.note}`} onBlur={() => setLeft(true)} onChange={event => { setTyped(event.target.value); setLeft(false); setProblem(null); }}/><b>PIX</b></span></label>
+            <input id={ids.amount} inputMode="decimal" autoComplete="off" placeholder="0,00" value={typed} disabled={busy} aria-invalid={wrong || undefined} aria-describedby={`${ids.said} ${ids.note}`} onBlur={() => setLeft(true)} onChange={event => { setTyped(event.target.value); setLeft(false); setProblem(null); setPicked(now => now ?? null); }}/><b>PIX</b></span></label>
           <label className={styles.field} htmlFor={ids.route}><span>{tr('You receive')}</span>
             <select id={ids.route} value={route?.id} disabled={busy} onChange={event => { setRouteId(event.target.value); setProblem(null); }}>{provider.routes.map(item => <option key={item.id} value={item.id}>{item.symbol} · {item.networkName}</option>)}</select></label>
           {wallets.length === 0 ? <><p className={styles.problem}>{tr('No {0} wallet is linked to your account.', route?.networkName ?? '')}</p><a className={styles.secondary} href="/app/credentials">{tr('Add wallet')}</a></>
-            : wallets.length > 1 ? <label className={styles.field} htmlFor={ids.wallet}><span>{tr('Wallet')}</span><select id={ids.wallet} value={wallet ?? ''} disabled={busy} onChange={event => { setWalletAt(event.target.value); setProblem(null); }}>{!wallet && <option value="" disabled>{tr('Choose a wallet')}</option>}{wallets.map(item => <option key={item.address} value={item.address}>{item.label ? `${item.label} · ` : ''}{shortAddress(item.address)}</option>)}</select></label>
+            : wallets.length > 1 ? <label className={styles.field} htmlFor={ids.wallet}><span>{tr('Wallet')}</span><select id={ids.wallet} value={wallet ?? ''} disabled={busy} onChange={event => { setWalletAt(event.target.value); setProblem(null); }}>{!wallet && <option value="" disabled>{tr('Choose a wallet')}</option>}{wallets.map(item => <option key={item.address} value={item.address}>{shortAddress(item.address)}{item.label ? ` · ${item.label}` : ''}</option>)}</select></label>
             : <p className={styles.fact}><span>{tr('Wallet')}</span><code title={wallet!}>{shortAddress(wallet!)}</code></p>}
           <p id={ids.note} className={styles.note}>{tr('MoonPay takes the payment and may ask for ID. It shows the rate, fees and final amount before you pay.')}</p>
           <p id={ids.said} className={styles.problem} hidden={!spoken}>{spoken}</p>
-          {signedOut || problem === 'RAMP_SIGN_IN_REQUIRED' || problem === 'ACCOUNT_SESSION_REQUIRED' ? <a className={styles.primary} href={signInHere()}>{tr('Sign in again')}</a>
+          {signedOut || problem !== null && NEEDS_SIGN_IN.has(problem) ? <a className={styles.primary} href={signInAgain()}>{tr('Sign in again')}</a>
             : verdict === 'UNAVAILABLE' ? <button type="button" className={styles.primary} onClick={() => setAgain(count => count + 1)}>{tr('Check again')}</button>
             : <button type="submit" className={styles.primary} disabled={busy || verdict !== 'AVAILABLE'} aria-busy={busy || verdict === 'CHECKING' || undefined}>{busy ? tr('Opening MoonPay…') : verdict === 'CHECKING' ? tr('Checking PIX…') : amount ? tr('Pay {0} with PIX', fiatText(amount, 'BRL', lang)) : tr('Pay with PIX')}</button>}
         </form>}
@@ -223,10 +235,10 @@ function Purchase({ item, page, busy, note, signedOut, onCancel, onCheck, onNew 
     <p className={styles.state} data-tone={tone}>{tr(text, got, item.route.networkName)}</p>
     <dl className={styles.facts}><div><dt>{tr('Payment')}</dt><dd>{fiatText(item.amount, item.fiat, lang)} · PIX</dd></div><div><dt>{tr('You receive')}</dt><dd>{got || item.route.symbol} · {item.route.networkName}</dd></div>
       <div><dt>{tr('Wallet')}</dt><dd><code title={item.wallet}>{shortAddress(item.wallet)}</code></dd></div>{stuck && item.reference && <div><dt>{tr('Reference')}</dt><dd><CopyValue value={item.reference} shown={item.reference} label="Reference"/></dd></div>}</dl>
-    {(note || blind) && <p className={styles.note}>{tr(blind ? FOLLOW_SIGN_IN : note!)}</p>}
+    {(note || blind) && <p className={styles.note}>{tr(note ?? FOLLOW_SIGN_IN)}</p>}
     <div className={styles.actions}>
-      {blind && <a className={styles.primary} href={signInHere()}>{tr('Sign in again')}</a>}
-      {open && page && !blind && <a className={styles.primary} href={page} target="_blank" rel="noopener noreferrer">{tr('Open MoonPay')}</a>}
+      {blind && <a className={styles.primary} href={signInAgain()}>{tr('Sign in again')}</a>}
+      {open && page && <a className={blind ? styles.secondary : styles.primary} href={page} target="_blank" rel="noopener noreferrer">{tr('Open MoonPay')}</a>}
       {open && <button type="button" className={styles.secondary} disabled={busy} aria-busy={busy || undefined} onClick={onCancel}>{tr('Cancel purchase')}</button>}
       {check && !blind && <button type="button" className={styles.secondary} disabled={busy} aria-busy={busy || undefined} onClick={onCheck}>{tr('Check payment')}</button>}
       {!open && onNew && <button type="button" className={styles.secondary} onClick={onNew}>{tr('Add more funds')}</button>}

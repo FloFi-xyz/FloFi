@@ -271,7 +271,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   // MASTER-003 P13: this shell outlives what is behind its drawer, so the drawer closes when that changes without it (the browser's Back, a plan restored).
   useEffect(() => { setDrawer(false); }, [view.area]);
   // Minha conta is over a page: when the page behind it changes (a record or a plan opened from it), it closes.
-  useEffect(() => { closeAccount(); closeAddFunds(); }, [view.pathname, view.tab]);
+  useEffect(() => { closeAccount(); }, [view.pathname, view.tab]);
+  // Add funds too, but an answer of the chat also changes the tab, and that is no reason to lose what was typed.
+  useEffect(() => { closeAddFunds(); }, [view.pathname]);
   // A V2 link to a section of Minha conta (the way back from an execution record to the history, for one): opened, and the mark removed.
   useEffect(() => {
     if (window.location.hash !== '#history') return;

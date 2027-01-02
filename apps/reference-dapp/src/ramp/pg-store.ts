@@ -94,10 +94,10 @@ export function createRampStore(db: Database, tenantId: string) {
       const { rows } = await db.query<{ delivered_tx: string; delivered_index: number }>('SELECT delivered_tx, delivered_index FROM ramp_operations WHERE tenant_id=$1 AND network=$2 AND delivered_tx = ANY($3)', [tenantId, network, txs]);
       return new Set(rows.map(row => `${row.delivered_tx}:${row.delivered_index}`));
     },
-    /** Whether another confirmed payment into the same wallet and asset may be the one a transfer at `position` is of: it still waits, or it was left undecided over that very transfer. */
-    async rivals(operation: RampOperation, position: number): Promise<boolean> {
-      return Boolean((await db.query(`SELECT 1 FROM ramp_operations WHERE tenant_id=$1 AND operation_id<>$2 AND network=$3 AND asset=$4 AND wallet=$5 AND state='PAID' AND from_position <= $6
-        AND (next_check_at IS NOT NULL OR code='RAMP_DELIVERY_AMBIGUOUS' AND scanned_position >= $6) LIMIT 1`, [tenantId, operation.operationId, operation.network, operation.asset, operation.wallet, position])).rowCount);
+    /** The other confirmed payments into the same wallet and asset that may be the one a transfer at `position` is of: it still waits, or it was left undecided over that very transfer. */
+    async rivals(operation: RampOperation, position: number): Promise<readonly RampOperation[]> {
+      return (await db.query<Row>(`SELECT ${COLUMNS} FROM ramp_operations WHERE tenant_id=$1 AND operation_id<>$2 AND network=$3 AND asset=$4 AND wallet=$5 AND state='PAID' AND from_position <= $6
+        AND (next_check_at IS NOT NULL OR code='RAMP_DELIVERY_AMBIGUOUS' AND scanned_position >= $6)`, [tenantId, operation.operationId, operation.network, operation.asset, operation.wallet, position])).rows.map(operationOf);
     },
     /** False: it changed meanwhile, or the transfer is the delivery of another operation. */
     async deliver(operation: RampOperation, delivery: Delivery, now: Date): Promise<boolean> {

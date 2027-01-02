@@ -68,10 +68,11 @@ export function createPrivyRamp({ appId, token, fetch: send = fetch }: PrivyRamp
       return { url: new URL(body.url).href, reference: body.session_id };
     },
     /** What the provider says of it now; null when it says nothing FloFi can use. */
+    /** What the provider says now. Null: it answered, and it is nothing new. Throws when it did not answer. */
     async status(environment: RampEnvironment, reference: string, signal?: AbortSignal): Promise<RampReport | null> {
       const input: GetFiatOnrampTransactionStatusInput = { session_id: reference, provider: PROVIDER[environment] };
       const { status, body } = await ask(`status?${new URLSearchParams({ ...input }).toString()}`, 'GET', undefined, signal);
-      if (status !== 200 || body?.session_id !== reference || typeof body.status !== 'string' || !Object.hasOwn(SIGNAL, body.status)) return null;
+      if (status !== 200 || body?.session_id !== reference || typeof body.status !== 'string' || !Object.hasOwn(SIGNAL, body.status)) throw new Error('RAMP_STATUS_UNAVAILABLE');
       const read = SIGNAL[body.status as FiatOnrampTransactionStatus];
       return read && { signal: read, transaction: typeof body.transaction_id === 'string' && REFERENCE.test(body.transaction_id) ? body.transaction_id : null };
     },

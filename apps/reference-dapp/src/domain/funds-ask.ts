@@ -25,19 +25,29 @@ export const fundsAmountSaid = (amount: string, words: readonly string[]): boole
 /** Where the change of the plan stands among the other calls of its answer, in the text that holds them. */
 export const PLAN_HERE = '{"plan":true}';
 /** The purchase that another call of the same answer is, from that call's own closed fields (`CopilotEnvironment.beside`, in lower case), or null. */
-export type PurchaseBeside = { readonly amount: string | null; readonly currency: string | null; readonly network: string | null; /** It was asked for after the change of the plan, which then is of what the wallet holds. */ readonly after: boolean };
+export type PurchaseBeside = { readonly asset: string | null; readonly amount: string | null; readonly currency: string | null; readonly network: string | null; /** It was asked for after the change of the plan, which then is of what the wallet holds. */ readonly after: boolean };
 export function purchaseBeside(beside: string | undefined): PurchaseBeside | null {
   for (const { 0: text, index } of (beside ?? '').matchAll(/\{[^{}]*"area":"funds"[^{}]*\}/g)) {
     let call: Readonly<Record<string, unknown>>;
     try { call = JSON.parse(text) as Readonly<Record<string, unknown>>; } catch { continue; }
     const field = (name: string) => typeof call[name] === 'string' ? call[name] as string : null, amount = field('amount');
-    if (call.op === 'add') return { amount: amount && FUNDS_AMOUNT.test(amount) ? canonicalDecimal(amount) : null, currency: field('currency'), network: field('network'), after: beside!.slice(0, index).includes(PLAN_HERE) };
+    if (call.op === 'add') return { asset: field('asset'), amount: amount && FUNDS_AMOUNT.test(amount) ? canonicalDecimal(amount) : null, currency: field('currency'), network: field('network'), after: beside!.slice(0, index).includes(PLAN_HERE) };
   }
   return null;
 }
-/** Whether what a purchase delivers may be this asset (its symbol or its address) on this network. What is not said may be it. */
-export const mayDeliver = (purchase: Pick<PurchaseBeside, 'network'> | null, asset: string | null | undefined, network: string | null | undefined): boolean => RAMP_PROVIDERS.some(({ routes }) => routes.some(route =>
-  (!asset || [route.symbol, route.asset].some(name => name.toLowerCase() === asset.toLowerCase())) && [network, purchase?.network].every(place => !place || route.networkName.toLowerCase() === place.toLowerCase())));
+const ROUTES = RAMP_PROVIDERS.flatMap(({ routes }) => routes), isOf = ({ symbol, asset }: (typeof ROUTES)[number], name: string): boolean => symbol.toLowerCase() === name.toLowerCase() || asset.toLowerCase() === name.toLowerCase();
+/** What purchases deliver, where a request names no token. */
+export const PURCHASED = ROUTES[0]!.symbol;
+/** A coin by one name, whichever token of it is meant: bitcoin is BTC, WBTC and cbBTC. */
+const coinOf = (name: string): string => name.toLowerCase().replace(/^bitcoin$/, 'btc').replace(/^ether(?:eum)?$/, 'eth').replace(/^solana$/, 'sol').replace(/^(?:w|cb|t)(?=(?:btc|eth|sol)$)/, '');
+/**
+ * Whether what a purchase delivers may be this asset (its symbol or its address) on this network. What is not said may be it. One of a coin nobody here sells is refused, and what follows it was still about
+ * that coin.
+ */
+export function mayDeliver(purchase: Pick<PurchaseBeside, 'asset' | 'network'>, asset: string | null | undefined, network: string | null | undefined): boolean {
+  if (purchase.asset && !ROUTES.some(route => isOf(route, purchase.asset!))) return !asset || coinOf(asset) === coinOf(purchase.asset);
+  return ROUTES.some(route => (!asset || isOf(route, asset)) && [network, purchase.network].every(place => !place || route.networkName.toLowerCase() === place.toLowerCase()));
+}
 /** Whether this is a money that purchases are made with. */
 export const buysWith = (currency: string): boolean => RAMP_PROVIDERS.some(({ fiat }) => fiat.some(known => known === currency));
 

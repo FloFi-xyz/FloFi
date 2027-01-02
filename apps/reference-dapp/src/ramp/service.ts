@@ -11,8 +11,8 @@
  * The destination is always an address of this account, read from its verified wallets and never taken from the browser's word. FloFi pays nothing, receives nothing and adds no fee.
  */
 import type { EnabledRamp } from './config.ts';
-import type { DeliveryReader } from './delivery.ts';
-import { afterSignal, AWAITING_TTL_MS, CREATED_TTL_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, plausible, PROCESSING_TTL_MS } from './operation.ts';
+import type { Delivery, DeliveryReader } from './delivery.ts';
+import { afterSignal, AWAITING_TTL_MS, CREATED_TTL_MS, DELIVERY_WATCH_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, plausible, PROCESSING_TTL_MS, UNREAD_WATCH_MS } from './operation.ts';
 import type { RampOperation, RampStore } from './pg-store.ts';
 import { rampProvider, rampRoute, rampRouteOf } from './providers.ts';
 import type { RampOverview, RampReport, RampRequest, RampView } from './views.ts';
@@ -23,6 +23,7 @@ export type RampDeps = { readonly store: RampStore; readonly ramps: readonly Ena
 const SHOWN_OVER = 10, SETTLED_AT_ONCE = 3, SWEPT_AT_ONCE = 20;
 /** The most one read of a network takes. The lease outlives it, so nobody else makes the same read. */
 const READ_MS = 120_000, LEASE_MS = READ_MS + 60_000;
+const UNREAD_AGAIN_MS = 30 * 60_000;
 /** How long the person who pressed the button waits for the network's position. */
 const POSITION_MS = 8_000;
 /** The most one purchase may be written down for. The provider has its own limits, and says so on its page. */
@@ -58,13 +59,13 @@ export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'st
     log('ramp.delivery_read_failed', { operation: o.operationId, code: codeOf(cause) });
     return null;
   });
-  if (!read) { await wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN'); return 'UNREAD'; }
+  if (!read) { const at = now().getTime(); await wait(later() ?? (at - paidAt.getTime() < UNREAD_WATCH_MS ? new Date(at + UNREAD_AGAIN_MS) : null), null, 'RAMP_DELIVERY_NOT_SEEN'); return 'UNREAD'; }
+  /** Whether another purchase that waits may be the one this transfer is of: by the transaction its provider named, or by its amount. */
+  const mayBe = (other: RampOperation, { tx, amount }: Delivery): boolean => other.providerTx !== null && HASH[route.ecosystem].test(other.providerTx) ? (route.ecosystem === 'evm' ? other.providerTx.toLowerCase() : other.providerTx) === tx : plausible(other.fiat, other.fiatMinor, BigInt(amount), route.decimals);
   const taken = read.found.length ? await store.claimed(o.network, read.found.map(item => item.tx)) : new Set<string>(), found = read.found.filter(item => !taken.has(`${item.tx}:${item.index}`));
   if (!found.length) return wait(later(), read.through, 'RAMP_DELIVERY_NOT_SEEN');
-  // One is the only one when nothing later was left unread. Until then it is kept in sight, and at the last look what could be read decides.
-  const next = later(), last = Math.max(read.through, ...found.map(item => item.position));
-  if (!read.whole && next && named === null) return wait(next, Math.min(read.through, ...found.map(item => item.position - 1)), 'RAMP_DELIVERY_NOT_SEEN');
-  const only = found.length === 1 ? found[0]! : null, one = only && (named !== null || !await store.rivals(o, only.position)) ? only : null;
+  const last = Math.max(read.through, ...found.map(item => item.position));
+  const only = found.length === 1 ? found[0]! : null, one = only && (named !== null || !(await store.rivals(o, only.position)).some(other => mayBe(other, only))) ? only : null;
   // Two transfers that fit, or two payments that wait for one: it is not FloFi's to choose. The money is in the wallet either way, and the Portfolio shows it.
   if (!one) return wait(null, last, 'RAMP_DELIVERY_AMBIGUOUS');
   if (!await store.deliver(o, one, now())) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
@@ -75,7 +76,11 @@ export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'st
 export function createRampService(deps: RampDeps) {
   const { store, ramps, reader, now, log } = deps;
   /** An operation that time ended is over from the first read on, and a late answer of the provider still moves it. */
-  const current = async (o: RampOperation): Promise<RampOperation> => lapsed(o.state, o.updatedAt, now()) && await store.move(o, 'EXPIRED', now(), { code: o.state === 'PROCESSING' ? 'RAMP_NOT_CONFIRMED' : 'RAMP_NO_PAYMENT_SEEN' }) ? store.find(o.accountId, o.operationId) : o;
+  const current = async (o: RampOperation): Promise<RampOperation> => {
+    // Confirmed long ago and never looked for to the end, as where nothing here can search its network: it says so, and stands in nobody's way.
+    if (o.state === 'PAID' && o.nextCheckAt && o.paidAt && now().getTime() - o.paidAt.getTime() > UNREAD_WATCH_MS + DELIVERY_WATCH_MS) { await store.wait(o, { next: null, through: null, code: 'RAMP_DELIVERY_NOT_SEEN', counted: false }); return store.find(o.accountId, o.operationId); }
+    return lapsed(o.state, o.updatedAt, now()) && await store.move(o, 'EXPIRED', now(), { code: o.state === 'PROCESSING' ? 'RAMP_NOT_CONFIRMED' : 'RAMP_NO_PAYMENT_SEEN' }) ? store.find(o.accountId, o.operationId) : o;
+  };
   return {
     /** Looks on the network for the confirmed payments of an account that are due, each at its own time. It takes seconds, so nobody waits for it: the next list has what it found. */
     async settle(accountId: string): Promise<void> {

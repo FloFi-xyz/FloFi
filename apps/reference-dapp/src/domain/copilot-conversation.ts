@@ -29,7 +29,7 @@ import { isEmptyDraft, type Workflow } from './initial-workflow';
 import { lendingDetails } from './lending-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
 import { editCommandFor, removeCommandFor } from './workflow-edits';
-import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, derivedAmount, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, writtenAsDollars, writtenAsOtherMoney, writtenAsToken, writtenInDollars, writtenWithToken, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
+import { COINS_OF, COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, figuresWritten, COPILOT_POOLS, addressesWritten, amountInWords, amountQuote, amountReadings, amountsBesideShare, writtenAsDollars, writtenAsOtherMoney, writtenAsToken, checkedAmount, requestAssetLeftOut, writesAmount, writtenInstead, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, goalTokenLeft, groundedSigned, liquidityUnits, mentionedNetworks,
   nativeAssetNetwork, networkSaid, oneToken, percentWritten, protocolsSpelled, tokenNamed, planCopilotActions, proposalFromPlan, SELF_RECIPIENT, writtenPayments, type CarriedField, type CopilotOutcome, type Grounding, type SwapSource, type WrittenPayment,
   lendingWordsKeep, type LendingChoice } from './copilot-authoring';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE, solanaLiquidityDetails, type SolanaLiquidityInput } from './solana-liquidity-authoring';
@@ -131,7 +131,7 @@ import { answerReadOnly, readOnlyQuestion, type ReadOnlyQuestion } from './assis
 import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation, correctionAdaptation, correctionCue, fieldsOfAction, inferredUse, mergeAdaptations, messageLanguage,
   NO_ADAPTATION, proposalReadings, type Adaptation, type AdaptationEvent, type LearningObservation, type ProposalReading, type ReadingField,
   type ReadingFields } from './copilot-adaptation';
-import { mayDeliver, PLAN_HERE, purchaseBeside } from './funds-ask';
+import { mayDeliver, PLAN_HERE, PURCHASED, purchaseBeside } from './funds-ask';
 
 /**
  * BUILD-COPILOT-002: the conversation engine. Pure: no React, no network, no wallet, no execution. It keeps a bounded
@@ -3970,6 +3970,7 @@ function finished(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnviro
   if (typed) {
     // BUILD-FLOFI-AI-ORCHESTRATION-001: an agent read the whole conversation, so its call is the request as it stands now: a null is not settled and FloFi asks,
     // never the value an older request had (500 USDC to an address is not "send ETH to my brother"). Two calls are about the open request itself.
+    if (open && intent.kind === 'EDIT' && !typed.change?.payment) ({ intent, typed } = openBesidePurchase(open, intent, typed, turn.state, env));
     const revised = !open ? null : intent.kind === 'REMOVE' ? withoutDraftStep(open, intent, typed, turn.state, env) : intent.kind === 'EDIT' && !typed.change?.payment ? revisedDraft(open, intent, typed, turn.state, env) : null;
     if (revised === 'DROPPED') {
       const said = AGENT_COPY[preferred ?? intent.language].dropped, words = turn.state.transcript;
@@ -4388,21 +4389,27 @@ function resumed(pending: PendingTurn, after: CopilotConversation): PendingTurn 
   return { ...pending, before, state: { ...before, draft: null, segment, ledger: { ...after.ledger ?? ledger ?? EMPTY_LEDGER, turns: Math.max(after.ledger?.turns ?? 0, ledger?.turns ?? 0) }, ...recipientMasks ? { recipientMasks } : {} } };
 }
 /**
- * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: what of a request belongs to the purchase with money beside it. "Deposit 500 reais and put it all in Aave": the 500 is the money paid, so is a half worked out of it, and
- * "all" is of what was bought, which has not arrived and nobody knows how much it is. None of them is an amount of the step, so it is asked. Null: there is no purchase.
+ * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: what of a request stands beside a purchase with money. "Deposit 500 reais and put it all in Aave": the 500 is the money paid, a half of it is too, and "all" is of what was
+ * bought, which has not arrived and nobody knows how much it is. So a step that takes from the wallet what a purchase may deliver keeps only the amount the message writes for it, with the token's name ("50
+ * USDC") or as dollars where reais were paid; any other is asked. The rest of the request only loses the very figure that was paid. Null: there is no purchase.
  */
 function purchaseReading(text: string, beside: string | undefined) {
   const purchase = purchaseBeside(beside);
   if (!purchase) return null;
-  const paid = (value: string): boolean => purchase.amount !== null && (canonicalDecimal(value) === purchase.amount || !groundedAmount(text, value) && derivedAmount(text, value));
-  /** Dollars the message writes are not what was paid in reais. */
-  const dollars = (value: string): boolean => purchase.currency !== 'usd' && writtenInDollars(text, value);
+  /** Whether a step takes what the purchase may bring. One of a debt or of a deposit does not, and neither does one asked for before it. */
+  const takes = (type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null): boolean => !purchase.after && type !== 'REPAY' && type !== 'WITHDRAW' && type !== 'BORROW' && mayDeliver(purchase, asset, network);
+  const paid = (value: string): boolean => purchase.amount === canonicalDecimal(value), dollars = (money: string | null): boolean => money === 'USD' && purchase.currency !== null && purchase.currency !== 'usd';
+  /** Written for the step: as often as steps say it, and once more where it is the money paid as well. */
+  const written = (value: string, asset: string | null, network: CopilotNetwork | null, claims: number, worth: boolean): boolean => {
+    const all = figuresWritten(text, value, asset ?? PURCHASED, network), own = all.filter(({ money, token }) => dollars(money) || !worth && token && (money === null || money.toLowerCase() !== purchase.currency));
+    return own.length >= claims && all.length >= claims + (paid(value) ? 1 : 0);
+  };
+  const kept = (value: string, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null, claims: number, worth: boolean): boolean => !takes(type, asset, network) && !paid(value) || written(value, asset, network, claims, worth);
   return {
-    /** What is left of an amount. `claims`: how many steps say this figure of this token; one writing of it vouches for one of them. */
-    money: (value: string | null, asset: string | null, network: CopilotNetwork | null, claims = 1): string | null => value !== null && paid(value) && writtenWithToken(text, value, asset, network) < claims && !dollars(value) ? null : value,
-    worth: (value: string): boolean => !paid(value) || dollars(value),
-    /** A share is of the wallet when the step takes nothing a purchase could deliver, or comes before it. One of a debt or of a deposit never was the wallet's. */
-    share: (given: AgentStep, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null): boolean => given.ofStep === true || purchase.after || type === 'REPAY' || type === 'WITHDRAW' || type === 'BORROW' || !mayDeliver(purchase, asset, network),
+    /** What is left of an amount. `claims`: how many steps say this figure of this token. */
+    money: (value: string | null, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null, claims = 1): string | null => value !== null && !kept(value, type, asset, network, claims, false) ? null : value,
+    worth: (value: string, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null): boolean => kept(value, type, asset, network, 1, true),
+    share: (given: AgentStep, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null): boolean => given.ofStep === true || !takes(type, asset, network),
   };
 }
 /**
@@ -4414,25 +4421,32 @@ function besidePurchase(intent: CopilotIntentV2, typed: AgentTyped, text: string
   if (!own) return { intent, typed };
   const draft = (intent.kind === 'ACTION' || intent.kind === 'COMPOSITION') && intent.draft === true, read = intent.kind === 'ACTION' || intent.kind === 'INSERT' ? [intent.action] : intent.kind === 'COMPOSITION' ? intent.actions : [];
   // A deposit's amount cannot be left open: in a plan that is laid out it is the "none yet" of its card, and elsewhere the deposit is asked for.
-  const pool = <T extends { readonly deposits: readonly CopilotDeposit[]; readonly network: CopilotNetwork | null }>(given: T): T => ({ ...given, deposits: given.deposits.flatMap(item => own.money(item.maxAmount, item.asset, given.network) !== null ? [item] : draft ? [{ ...item, maxAmount: '0' }] : []) });
+  const pool = <T extends { readonly deposits: readonly CopilotDeposit[]; readonly network: CopilotNetwork | null }>(given: T): T => ({ ...given, deposits: given.deposits.flatMap(item => own.money(item.maxAmount, 'LIQUIDITY', item.asset, given.network) !== null ? [item] : draft ? [{ ...item, maxAmount: '0' }] : []) });
   const claims = (action: CopilotAction): number => action.type === 'LIQUIDITY' ? 1 : read.filter(other => other.type !== 'LIQUIDITY' && other.amount === action.amount && inputAssetOf(other) === inputAssetOf(action)).length;
-  const actions = read.map((action): CopilotAction => action.type === 'LIQUIDITY' ? pool(action) : { ...action, amount: own.money(action.amount, inputAssetOf(action), inputNetworkOf(action), claims(action)) }), goal = intent.kind === 'GOAL' ? intent.goal : null;
-  const held = goal ? own.money(goal.source.amount, goal.source.asset, goal.source.network) : null;
+  const actions = read.map((action): CopilotAction => action.type === 'LIQUIDITY' ? pool(action) : { ...action, amount: own.money(action.amount, action.type, inputAssetOf(action), inputNetworkOf(action), claims(action)) }), goal = intent.kind === 'GOAL' ? intent.goal : null;
+  const held = goal ? own.money(goal.source.amount, null, goal.source.asset, goal.source.network) : null;
   const step = <T extends AgentStep>(given: T, type: CopilotAction['type'] | null, asset: string | null, network: CopilotNetwork | null, taken: boolean): T => {
     const { share, worth, amountSaid, ...rest } = given;
-    return { ...rest, ...share && own.share(given, type, asset, network) ? { share } : {}, ...worth !== undefined && own.worth(worth) ? { worth } : {}, ...amountSaid !== undefined && !taken ? { amountSaid } : {} } as T;
+    return { ...rest, ...share && own.share(given, type, asset, network) ? { share } : {}, ...worth !== undefined && own.worth(worth, type, asset, network) ? { worth } : {}, ...amountSaid !== undefined && !taken ? { amountSaid } : {} } as T;
   };
   return { intent: intent.kind === 'ACTION' || intent.kind === 'INSERT' ? { ...intent, action: actions[0]! } : intent.kind === 'COMPOSITION' ? { ...intent, actions }
     : intent.kind === 'GOAL' ? { ...intent, goal: { ...intent.goal, source: { ...intent.goal.source, amount: held }, ...intent.goal.liquidity ? { liquidity: pool(intent.goal.liquidity) } : {} } } : intent,
   typed: { ...typed, ...typed.steps ? { steps: typed.steps.map((given, at) => { const action = read[at], now = actions[at]; return action && now ? step(given, action.type, inputAssetOf(action), inputNetworkOf(action), action.type !== 'LIQUIDITY' && now.type !== 'LIQUIDITY' && action.amount !== now.amount) : given; }) } : {},
     ...typed.goal ? { goal: step(typed.goal, null, goal?.source.asset ?? null, goal?.source.network ?? null, held !== (goal?.source.amount ?? null)) } : {} } };
 }
+/** A change of the request that is still open, without what it takes from the purchase beside it: how much is then asked again. */
+function openBesidePurchase(open: Draft, intent: Extract<CopilotIntentV2, { kind: 'EDIT' }>, typed: AgentTyped, state: CopilotConversation, env: CopilotEnvironment): { readonly intent: Extract<CopilotIntentV2, { kind: 'EDIT' }>; readonly typed: AgentTyped } {
+  const goal = open.intent.kind === 'GOAL' ? open.intent.goal : null, all = draftActions(open.intent), step = goal ? { type: 'SWAP', network: goal.source.network, inputAsset: goal.source.asset, outputAsset: null, amount: null, slippageBps: null } as CopilotAction : all.find(action => action.type !== 'LIQUIDITY' && action.amount === null) ?? all[0];
+  if (!step || !purchaseInChange(intent.changes, typed.change, step, state, env)) return { intent, typed };
+  const { share: _share, worth: _worth, amountSaid: _said, amountChange: _by, ...change } = typed.change ?? {}; void _share; void _worth; void _said; void _by;
+  return { intent: { ...intent, changes: { ...intent.changes, amount: null, deposits: [] } }, typed: { ...typed, ...typed.change ? { change } : {} } };
+}
 /** Whether a change of this step takes its amount from the purchase beside it, in any of the ways a change says how much. */
 function purchaseInChange(changes: CopilotChanges, change: AgentChange | undefined, action: CopilotAction, state: CopilotConversation, env: CopilotEnvironment): boolean {
   const own = purchaseReading(state.segment.at(-1) ?? '', env.beside), asset = changes.inputAsset ?? inputAssetOf(action), network = changes.network ?? inputNetworkOf(action), by = change?.amountChange;
-  const taken = (value: string, of: string | null) => own!.money(value, of, network) === null;
+  const taken = (value: string, of: string | null) => own!.money(value, action.type, of, network) === null;
   return own !== null && (changes.amount !== null && taken(changes.amount, asset) || changes.deposits.some(deposit => taken(deposit.maxAmount, deposit.asset)) || by?.unit === 'TOKEN' && by.op !== 'MULTIPLY' && taken(by.value, asset)
-    || change?.worth !== undefined && !own.worth(change.worth) || change?.share !== undefined && !own.share(change, action.type, asset, network));
+    || change?.worth !== undefined && !own.worth(change.worth, action.type, asset, network) || change?.share !== undefined && !own.share(change, action.type, asset, network));
 }
 function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment, after: CopilotConversation | null): AgentTurnResult {
   const agentEnv: CopilotEnvironment = { ...env, agent: true, beside: (env.beside ?? '') + askedBeside(result) };

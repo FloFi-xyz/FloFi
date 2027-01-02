@@ -82,7 +82,7 @@ describe('a delivery on an EVM network', () => {
   const watch = { wallet: WALLET, from: 1_000, fits: () => true };
   it('is this asset into this wallet, deep enough, in a transaction that is not the wallet’s own', async () => {
     const found = await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)]).rpc, base, watch);
-    expect(found).toEqual({ found: [{ tx: hash(1), index: 3, amount: '88000000', position: 1_500 }], through: 2_000 - EVM_NETWORKS.of(base.network)!.confirmations + 1 - 60, whole: true });
+    expect(found).toEqual({ found: [{ tx: hash(1), index: 3, amount: '88000000', position: 1_500 }], through: 2_000 - EVM_NETWORKS.of(base.network)!.confirmations + 1 - 60 });
     // The person's own swap pays USDC into the wallet too.
     expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { from: WALLET } }).rpc, base, watch)).found).toEqual([]);
     expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { spends: true } }).rpc, base, watch)).found).toEqual([]);
@@ -94,8 +94,8 @@ describe('a delivery on an EVM network', () => {
     const far = chain(9_000, [log(hash(1), 1_100), log(hash(2), 8_000), log(hash(3), 1_200, { data: word('0x1') })]); expect((await readEvmDeliveries(far.rpc, base, { ...watch, fits: units => units > 1n })).found.map(item => item.tx)).toEqual([hash(1), hash(2)]);
   });
   it('never counts the newest blocks as read, and goes on for longer once it holds one', async () => {
-    const lagging = await readEvmDeliveries(chain(2_000, []).rpc, base, watch); expect(lagging.through).toBeLessThan(1_950); expect(lagging.whole).toBe(true);
-    const held = chain(20_000, [log(hash(1), 1_100), log(hash(2), 19_000)], {}, 500), read = await readEvmDeliveries(held.rpc, base, watch); expect(held.asked.length).toBeGreaterThan(16); expect(read.whole).toBe(true); expect(read.found).toHaveLength(2);
+    const lagging = await readEvmDeliveries(chain(2_000, []).rpc, base, watch); expect(lagging.through).toBeLessThan(1_950);
+    const held = chain(20_000, [log(hash(1), 1_100), log(hash(2), 19_000)], {}, 500), read = await readEvmDeliveries(held.rpc, base, watch); expect(held.asked.length).toBeGreaterThan(16); expect(read.found).toHaveLength(2);
   });
   it('is not what the person’s own smart wallet did through somebody who sends its operations', async () => {
     expect((await readEvmDeliveries(chain(2_000, [log(hash(1), 1_500)], { [hash(1)]: { operates: true } }).rpc, base, watch)).found).toEqual([]);
@@ -104,7 +104,7 @@ describe('a delivery on an EVM network', () => {
     for (const over of [{ address: OTHER }, { topics: [TRANSFER, word(OTHER), word(OTHER)] }, { removed: true }, { data: '0x1' }]) await expect(readEvmDeliveries(chain(2_000, [log(hash(1), 1_500, over)]).rpc, base, watch)).rejects.toThrow('RAMP_NETWORK_ANSWER_INVALID');
   });
   it('asks for fewer blocks where a provider takes fewer, a bounded number of times, and goes on from there', async () => {
-    const narrow = chain(50_000, [], {}, 500), read = await readEvmDeliveries(narrow.rpc, base, watch); expect(read.whole).toBe(false);
+    const narrow = chain(50_000, [], {}, 500), read = await readEvmDeliveries(narrow.rpc, base, watch); expect(read.through).toBeLessThan(40_000);
     expect(narrow.asked.length).toBeLessThanOrEqual(16); expect(read.through).toBeGreaterThan(1_000); expect(read.through).toBeLessThan(50_000);
   });
 });
@@ -119,20 +119,24 @@ describe('a delivery on Solana', () => {
   });
   it('is the wallet’s own gain of this mint, after the purchase, in a transaction it did not sign', async () => {
     const read = (txs: Parameters<typeof rpc>[0]) => readSolanaDeliveries(rpc(txs) as never, solana, { wallet: owner, from: at, fits: () => true });
-    expect(await read({ [SIG('A')]: { slot: at + 60 } })).toEqual({ found: [{ tx: SIG('A'), index: 4, amount: '88000000', position: at + 60 }], through: at + 60, whole: true });
+    expect(await read({ [SIG('A')]: { slot: at + 60 } })).toEqual({ found: [{ tx: SIG('A'), index: 4, amount: '88000000', position: at + 60 }], through: at + 60 });
     // One slot before it began is another payment, however close.
     expect((await read({ [SIG('A')]: { slot: at - 1 } })).found).toEqual([]); expect((await read({ [SIG('A')]: { slot: at + 60, signer: true } })).found).toEqual([]); expect((await read({ [SIG('A')]: { slot: at + 60, mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB' } })).found).toEqual([]);
     expect((await read({ [SIG('B')]: { slot: at + 90 }, [SIG('A')]: { slot: at + 60 } })).found).toHaveLength(2);
   });
-  it('is read again when a node lists it and does not have it yet: nothing is passed over', async () => {
+  it('ends where a node lists one it does not have yet, and begins with it the next time', async () => {
     const own = rpc({ [SIG('A')]: { slot: at + 60 } }), missing = async (method: string, params: readonly unknown[]) => method === 'getTransaction' ? null : own(method, params);
-    await expect(readSolanaDeliveries(missing as never, solana, { wallet: owner, from: at, fits: () => true })).rejects.toThrow('RAMP_TRANSACTION_UNREAD');
+    await expect(readSolanaDeliveries(missing as never, solana, { wallet: owner, from: at, fits: () => true })).resolves.toEqual({ found: [], through: at + 59 });
   });
-  it('lists as far back as the purchase, and calls nothing whole that it could not list', async () => {
+  it('lists as far back as the purchase, and reads nothing where it could not list all of it', async () => {
     const many = (count: number) => Array.from({ length: count }, (_, n) => ({ signature: `s${n}`, slot: at + 9_000 - n, err: { failed: true } })), all = many(2_500), asked: unknown[] = [];
     const paged = async (method: string, params: readonly unknown[]) => { const { before } = params[1] as { before?: string }; asked.push(before); const from = before ? Number(before.slice(1)) + 1 : 0; return all.slice(from, from + 1_000); };
-    expect((await readSolanaDeliveries(paged as never, solana, { wallet: owner, from: at, fits: () => true })).whole).toBe(true); expect(asked).toEqual([undefined, 's999', 's1999']);
+    await readSolanaDeliveries(paged as never, solana, { wallet: owner, from: at, fits: () => true }); expect(asked).toEqual([undefined, 's999', 's1999']);
     const endless = async () => many(1_000); await expect(readSolanaDeliveries(endless as never, solana, { wallet: owner, from: at, fits: () => true })).rejects.toThrow('RAMP_NETWORK_ANSWER_INVALID');
+  });
+  it('takes an empty page before a transaction that was listed for no answer, and not for the end', async () => {
+    const full = Array.from({ length: 1_000 }, (_, n) => ({ signature: `s${n}`, slot: at + 2_000 - n, err: null })), lost = async (_: string, params: readonly unknown[]) => (params[1] as { before?: string }).before ? [] : full;
+    await expect(readSolanaDeliveries(lost as never, solana, { wallet: owner, from: at, fits: () => true })).rejects.toThrow('RAMP_NETWORK_ANSWER_INVALID');
   });
   it('is found behind any number of other transactions: each read goes on from the last', async () => {
     const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ', txs = Object.fromEntries([...LETTERS].map((letter, n) => [SIG(letter), { slot: at + n, ...n === 20 ? {} : { amount: '5' } }])), seen: string[] = [];
@@ -167,7 +171,7 @@ describe('MoonPay through Privy', () => {
   it('reads a status in FloFi’s words, of this session alone, and makes nothing of what it does not know', async () => {
     const status = (over: Record<string, unknown>) => ramp({ session_id: 'ses-1', status: 'completed', raw_status: 'x', ...over }).ramp.status('production', 'ses-1');
     expect(await status({ transaction_id: 'mp-1' })).toEqual({ signal: 'PAID', transaction: 'mp-1' }); expect(await status({ status: 'refunded' })).toEqual({ signal: 'REFUNDED', transaction: null });
-    for (const over of [{ status: 'unknown' }, { status: 'toString' }, { status: 'new-one' }, { session_id: 'ses-2' }]) expect(await status(over)).toBeNull();
+    expect(await status({ status: 'unknown' })).toBeNull(); for (const over of [{ status: 'toString' }, { status: 'new-one' }, { session_id: 'ses-2' }]) await expect(status(over)).rejects.toThrow('RAMP_STATUS_UNAVAILABLE');
   });
   it('needs a session at Privy', async () => { await expect(createPrivyRamp({ appId: 'app', token: async () => null, fetch: vi.fn() as never }).quote(purchase)).rejects.toThrow('RAMP_SIGN_IN_REQUIRED'); });
 });

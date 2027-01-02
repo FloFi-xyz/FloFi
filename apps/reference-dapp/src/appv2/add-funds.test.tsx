@@ -7,7 +7,7 @@ import type { RampOverview, RampView } from '../ramp/views';
 import { HookHarness } from '../test-utils/hook-harness';
 import { portugueseAddFunds } from '../i18n/pt-add-funds';
 
-const f = vi.hoisted(() => ({ language: 'PT' as 'EN' | 'PT', addFunds: 'OFFERED' as 'OFFERED' | 'STOPPED' | undefined, signedIn: true, overview: null as unknown, quote: 'AVAILABLE', quotes: [] as unknown[], started: [] as unknown[], opened: 0, refreshed: 0, popup: true }));
+const f = vi.hoisted(() => ({ language: 'PT' as 'EN' | 'PT', addFunds: 'OFFERED' as 'OFFERED' | 'STOPPED' | undefined, signedIn: true, overview: null as unknown, quote: 'AVAILABLE', quotes: [] as unknown[], started: [] as unknown[], opened: 0, refreshed: 0, popup: true, silent: false }));
 vi.mock('react', async original => { const { hookMocks } = await import('../test-utils/hook-harness');
   return { ...await original<typeof import('react')>(), ...hookMocks, useId: () => 'id', useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }; });
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: ReactNode) => node }));
@@ -16,7 +16,7 @@ vi.mock('../i18n/locale', async original => { const actual = await original<type
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => PRIVY }));
 vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ conversationScope: 'scope', addFunds: f.addFunds, accountPresence: { accounts: true, signedIn: f.signedIn } }) }));
 vi.mock('./portfolio-store', () => ({ revalidatePortfolio: () => { f.refreshed += 1; } }));
-vi.mock('../ramp/privy-moonpay', async original => ({ ...await original<typeof import('../ramp/privy-moonpay')>(), createPrivyRamp: () => ({ status: async () => null }) }));
+vi.mock('../ramp/privy-moonpay', async original => ({ ...await original<typeof import('../ramp/privy-moonpay')>(), createPrivyRamp: () => ({ status: async () => { if (f.silent) throw new Error('RAMP_STATUS_UNAVAILABLE'); return null; } }) }));
 vi.mock('../app/ramp-action', () => ({ rampOverview: async () => f.overview ? { ok: true, value: f.overview } : { ok: false, code: 'RAMP_UNAVAILABLE' }, startRamp: vi.fn(), bindRamp: vi.fn(), cancelRamp: vi.fn(), reportRamp: vi.fn() }));
 const PRIVY = vi.hoisted(() => ({ ready: true, authenticated: true, getAccessToken: async () => 'token' }));
 vi.mock('../state/add-funds', async original => ({ ...await original<typeof import('../state/add-funds')>(), paymentWindow: () => { f.opened += 1; return f.popup ? { go: () => undefined, close: () => undefined } : null; },
@@ -40,7 +40,7 @@ async function shown(connected: string | null = EVM) {
   const all = async (ms = 0) => elements(await settle(ms));
   return { all, text: async (ms = 0) => textOf(await settle(ms)), button: async (name: string, ms = 0) => (await all(ms)).find(item => (item.type === 'button' || item.type === 'a') && textOf(item).includes(name)), gone: () => draw() === null };
 }
-beforeEach(() => { vi.useFakeTimers(); Object.assign(f, { language: 'PT', addFunds: 'OFFERED', signedIn: true, overview: overview(), quote: 'AVAILABLE', quotes: [], started: [], opened: 0, refreshed: 0, popup: true });
+beforeEach(() => { vi.useFakeTimers(); Object.assign(f, { language: 'PT', addFunds: 'OFFERED', signedIn: true, overview: overview(), quote: 'AVAILABLE', quotes: [], started: [], opened: 0, refreshed: 0, popup: true, silent: false }); PRIVY.ready = true;
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { origin: 'https://flofi.invalid' } })); vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false })); vi.stubGlobal('navigator', { onLine: true }); vi.stubGlobal('location', { pathname: '/app' }); vi.stubGlobal('requestAnimationFrame', () => 0); });
 afterEach(() => { closeAddFunds(); learnRamps('scope', { overview: null, failure: null, pages: {}, arrived: null }); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -65,7 +65,7 @@ describe('Add funds', () => {
     f.popup = true; await submit(); expect(await view.text()).toContain('Pague na página da MoonPay. Já pagou? Não cancele.'); expect(f.started).toHaveLength(1); expect((await view.button('Abrir a MoonPay'))!.props).toMatchObject({ href: 'https://buy.moonpay.com/?s=1', rel: 'noopener noreferrer' });
   });
   it('takes the connected wallet first, and lets another of the account be chosen', async () => {
-    openAddFunds(); const selects = (await (await shown(OTHER)).all()).filter(item => item.type === 'select'); expect(selects).toHaveLength(2); expect(selects[1]!.props.value).toBe(OTHER); expect(textOf(selects[1]!.props.children as ReactNode)).toContain('Principal · 0x1111');
+    openAddFunds(); const selects = (await (await shown(OTHER)).all()).filter(item => item.type === 'select'); expect(selects).toHaveLength(2); expect(selects[1]!.props.value).toBe(OTHER); expect(textOf(selects[1]!.props.children as ReactNode)).toContain('0x1111…1111 · Principal');
     // With none of them in use here, nobody is sent money by default.
     closeAddFunds(); openAddFunds({ amount: '50', routeId: null }); const unsure = await shown(null); expect(await unsure.text(700)).toContain('Escolha uma carteira'); expect(f.quotes).toEqual([]);
     f.overview = overview({ wallets: [] }); openAddFunds({ amount: '50', routeId: null }); const none = await shown(); expect(await none.text(700)).toContain('Nenhuma carteira Base está vinculada'); expect(f.quotes).toEqual([]);
@@ -100,11 +100,27 @@ describe('Add funds', () => {
     const item = purchase({ state: 'FAILED' }); f.overview = overview({ operations: [item] }); openAddFunds(undefined, item.id); const view = await shown(); await view.text(); ((await view.button('Conferir pagamento'))!.props.onClick as () => void)(); expect(await view.text()).toContain('Ainda sem novidades da MoonPay.');
     f.overview = null; ((await view.button('Conferir pagamento'))!.props.onClick as () => void)(); expect(await view.text()).toContain('Não foi possível conferir agora.');
   });
+  it('takes silence of the provider for no answer, and never for no news', async () => {
+    const item = purchase({ state: 'FAILED' }); f.overview = overview({ operations: [item] }); f.silent = true; openAddFunds(undefined, item.id); const view = await shown(); await view.text(); ((await view.button('Conferir pagamento'))!.props.onClick as () => void)(); const text = await view.text(); expect(text).toContain('Não foi possível conferir agora.'); expect(text).not.toContain('Ainda sem novidades');
+  });
+  it('says what was done with one purchase only beside that one, and leaves the form free', async () => {
+    const [one, two] = [purchase({ state: 'FAILED' }), purchase({ id: `ramp_${'b'.repeat(26)}`, state: 'FAILED', amount: '70.00' })]; f.overview = overview({ operations: [one, two] }); openAddFunds(undefined, one.id); const view = await shown(); await view.text(); ((await view.button('Conferir pagamento'))!.props.onClick as () => void)(); expect(await view.text()).toContain('Ainda sem novidades');
+    ((await view.all()).find(element => 'onPick' in element.props)!.props.onPick as (id: string) => void)(two.id); expect(await view.text()).not.toContain('Ainda sem novidades'); ((await view.button('Adicionar mais fundos'))!.props.onClick as () => void)(); expect((await view.all()).find(element => element.type === 'input')!.props.disabled).toBe(false);
+  });
+  it('does not wait for ever for the provider’s part of the page', async () => {
+    PRIVY.ready = false; openAddFunds({ amount: '50', routeId: null }); const view = await shown(); await view.text(); expect((await view.button('Consultando PIX'))!.props.disabled).toBe(true); expect(await view.text(10_100)).toContain('Não foi possível consultar o PIX'); expect(await view.button('Verificar')).toBeDefined(); expect(f.quotes).toEqual([]);
+  });
+  it('keeps the form once something was typed, whatever is learned of older purchases', async () => {
+    openAddFunds(); const view = await shown(); await view.text(); ((await view.all()).find(item => item.type === 'input')!.props.onChange as (event: unknown) => void)({ target: { value: '50' } }); await view.text(); learnRamps('scope', { overview: overview({ operations: [purchase()] }) }); expect((await view.all()).find(item => item.type === 'input')!.props.value).toBe('50');
+  });
+  it('tells a screen reader that the purchases did not load', async () => {
+    f.overview = null; openAddFunds(); const view = await shown(); await view.text(); expect(textOf((await view.all()).find(item => item.props.role === 'status'))).toContain('Não foi possível carregar suas compras.');
+  });
   it('says that it could not read, and never that nothing was charged, when the purchases do not load', async () => {
     f.overview = null; openAddFunds(); const text = await (await shown()).text(); expect(text).toContain('Não foi possível carregar suas compras.'); expect(text).not.toContain('cobrado');
   });
   it('leads to signing in when the provider’s own session is over, for a new purchase and for one under way', async () => {
-    PRIVY.authenticated = false; try { openAddFunds({ amount: '50', routeId: null }); const form = await shown(); await form.text(); expect((await form.button('Entrar novamente'))!.props.href).toContain('/login'); expect(f.quotes).toEqual([]);
+    PRIVY.authenticated = false; try { openAddFunds({ amount: '50', routeId: null }); const form = await shown(); await form.text(); expect((await form.button('Entrar novamente'))!.props.href).toBe('/login?reauth=1&returnTo=%2Fapp'); expect(f.quotes).toEqual([]);
       const item = purchase({ state: 'AWAITING_PAYMENT' }); learnRamps('scope', { overview: overview({ operations: [item] }) }); f.overview = overview({ operations: [item] }); openAddFunds(undefined, item.id); expect(await (await shown()).text()).toContain('Entre de novo para acompanhar este pagamento.'); } finally { PRIVY.authenticated = true; }
   });
   it('shows what is wrong with an amount only once the person left the field, with an example', async () => {

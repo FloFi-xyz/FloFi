@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: the worker's pass over purchases (`service.ts`), with the deployment's network endpoints and its Telegram notifier, when there is one. */
 import type { Database, Logger } from '@defi-workflow-engine/cloud-runtime';
+import { RETENTION } from '../channels/core/store.ts';
 import type { ChannelReply } from '../channels/core/types.ts';
 import { channelNotifier } from '../automations/runtime.ts';
 import type { ChannelNotifier } from '../automations/notify.ts';
@@ -24,7 +25,9 @@ export function rampTeller(db: Database, tenantId: string, notifier: ChannelNoti
     const reply = (language: 'EN' | 'PT'): ChannelReply => ({ text: arrivedText(route, language), choices: [], link: { label: language === 'PT' ? 'Ver no Portfólio' : 'See in Portfolio', url: `${origin}/app/dashboard` } });
     const result = await notifier.send(target.conversationId, `ramp:${o.operationId}:delivered`, reply);
     // A chat that left or has no address is nobody to tell. One this process cannot open yet, and a message Telegram did not take yet, are tried again: the message is the same one, so it is never sent twice.
-    const waits = result.queued ? (result.report?.retrying ?? 0) > 0 : result.code === 'SUBSCRIBER_ADDRESS_UNREADABLE';
+    // Queued, and nothing was done with it in this pass: it stands behind another message or its next try is later. That lasts as long as the channel keeps a message.
+    const idle = result.report !== null && Object.values(result.report).every(count => count === 0) && now().getTime() - o.updatedAt.getTime() < RETENTION.transientMs;
+    const waits = result.queued ? idle || (result.report?.retrying ?? 0) > 0 : result.code === 'SUBSCRIBER_ADDRESS_UNREADABLE';
     log('ramp.notification_attempted', { operation: o.operationId, status: waits ? 'RETRYING' : result.queued ? result.report?.failed ? 'FAILED' : 'QUEUED' : 'SKIPPED', ...result.code ? { code: result.code } : {} });
     return !waits;
   };

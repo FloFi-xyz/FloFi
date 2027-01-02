@@ -36,7 +36,7 @@ const delivers = (action: CopilotAction): string | null => action.type === 'SWAP
 function takesWhatCame(part: TurnPart, { asset }: FundsAsk): boolean {
   const asked = guided(part), { intent: raw, typed } = part.result, intent = part.step.kind === 'PLAN' ? raw as CopilotIntentV2 | null : null, goal = intent?.kind === 'GOAL' ? intent.goal : null;
   if (asked) return places(part) && !('amount' in asked && asked.amount) && !('collateral' in asked && asked.collateral);
-  const same = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase(), bought = (token: string | null): boolean => !token || (asset ? same(token, asset) : mayDeliver(null, token, null));
+  const same = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase(), bought = (token: string | null): boolean => mayDeliver({ asset: asset ?? null, network: null }, token, null);
   const open = (action: CopilotAction, at: number, all: readonly CopilotAction[]): boolean => {
     if (action.type === 'WITHDRAW' || action.type === 'BORROW') return false;
     // A pool with one side said still waits for the other, which may be what was to be bought.
