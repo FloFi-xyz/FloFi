@@ -98,9 +98,14 @@ it.each([true, false])('converges without replacing historical rows (Flight firs
   expect(await run('knowledge-migrate')).toEqual({ applied: [] });
   expect(await run('automation-wallets-migrate')).toEqual({ applied: [51] });
   expect(await run('automation-wallets-migrate')).toEqual({ applied: [] });
+  await expect(run('ramp-migrate')).rejects.toThrow('RAMP_REQUIRES_SCHEMA_52');
   expect(await run('scheduled-payments-migrate')).toEqual({ applied: [52] });
   expect(await run('scheduled-payments-migrate')).toEqual({ applied: [] });
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 52 });
+  expect(await run('ramp-migrate')).toEqual({ applied: [53] });
+  expect(await run('ramp-migrate')).toEqual({ applied: [] });
+  expect(await run('scheduled-payments-migrate')).toEqual({ applied: [] });
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 53 });
   expect(await run(privacy)).toEqual({ applied: [] });
   expect(await run(flight)).toEqual({ applied: [] });
   expect((await db.query('SELECT message FROM flight_followups')).rows).toEqual(flightFirst ? [{ message: 'preserved' }] : []);

@@ -267,6 +267,9 @@ const workflowPurges = async (tx: Queryable) =>
 /** BUILD-FLOFI-AUTOMATION-SOLANA-003 (ADR-0014): whether scheduled payment plans (0052) exist and are readable here. */
 const scheduledPlans = async (tx: Queryable) =>
   (await tx.query<{ present: boolean }>(`SELECT CASE WHEN to_regclass('public.scheduled_payment_plans') IS NULL THEN false ELSE has_table_privilege('public.scheduled_payment_plans', 'SELECT') END AS present`)).rows[0]!.present;
+/** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: whether purchases with fiat money (0053) exist and are readable here. */
+const rampOperations = async (tx: Queryable) =>
+  (await tx.query<{ present: boolean }>(`SELECT CASE WHEN to_regclass('public.ramp_operations') IS NULL THEN false ELSE has_table_privilege('public.ramp_operations', 'SELECT') END AS present`)).rows[0]!.present;
 const subjectTexts = async (tx: Queryable, tenantId: string, s: { account: string | null; principal: string | null }) => tx.query<TextRow>(`SELECT t.text_id,
     t.purpose, t.run_id, t.created_at, t.expires_at, t.body, ${HELD_TEXT} AS held FROM admin_support_texts t WHERE ${subjectText(await workflowPurges(tx))}
     ORDER BY t.created_at LIMIT ${TEXT_LIMIT + 1}`, [tenantId, s.account, s.principal]);
@@ -313,12 +316,14 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
     // Counts and states only: the person's own page has the rest.
     const scheduledPayments = s.account && await scheduledPlans(tx) ? (await tx.query<{ state: string; count: number }>(`SELECT state, count(*)::int AS count FROM scheduled_payment_plans
       WHERE tenant_id=$1 AND owner_account=$2 GROUP BY state ORDER BY state`, [tenantId, s.account])).rows : [];
+    const fiatPurchases = s.account && await rampOperations(tx) ? (await tx.query<{ state: string; count: number }>(`SELECT state, count(*)::int AS count FROM ramp_operations
+      WHERE tenant_id=$1 AND wallet=$2 GROUP BY state ORDER BY state`, [tenantId, s.account])).rows : [];
     const truncated = texts.rows.length > TEXT_LIMIT;
     await complete(tx, tenantId, requestId, { runs: runs.rows.reduce((n, r) => n + r.n, 0) + bitcoinRuns.length, supportTexts: Math.min(texts.rows.length, TEXT_LIMIT), textsTruncated: truncated,
       lookups: lookups.length, unlinkablePeriods: unlinkablePeriods.length, workflowRuns: workflowRuns.rows.reduce((n, r) => n + r.n, 0),
-      delegatedExecutions: delegatedExecutions.reduce((n, r) => n + r.count, 0), deletedWorkflowRunAttempts: deletedAttempts.rows.length, scheduledPaymentPlans: scheduledPayments.reduce((n, r) => n + r.count, 0) });
+      delegatedExecutions: delegatedExecutions.reduce((n, r) => n + r.count, 0), deletedWorkflowRunAttempts: deletedAttempts.rows.length, scheduledPaymentPlans: scheduledPayments.reduce((n, r) => n + r.count, 0), fiatPurchases: fiatPurchases.reduce((n, r) => n + r.count, 0) });
     return { requestId, subjectKind: request.subject_kind, textsTruncated: truncated,
-      delegatedExecutions, scheduledPaymentPlans: scheduledPayments, executionRuns: bitcoinRuns.length ? [...runs.rows, { flow: 'bitcoin-transfer', n: bitcoinRuns.length }] : runs.rows,
+      delegatedExecutions, scheduledPaymentPlans: scheduledPayments, fiatPurchases, executionRuns: bitcoinRuns.length ? [...runs.rows, { flow: 'bitcoin-transfer', n: bitcoinRuns.length }] : runs.rows,
       // BUILD-BITCOIN-WALLET-003: identities and states only (no amount or recipient); the full record stays in the run log under financial retention.
       bitcoinTransfers: bitcoinRuns.map(r => ({ runId: r.run_id, status: r.status, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString() })),
       workflowRuns: workflowRuns.rows.map(r => ({ state: r.state, stepCount: r.step_count, count: r.n })),
@@ -350,9 +355,12 @@ export async function privacyErase(db: Database, tenantId: string, requestId: st
     // Plans that are over go. One with deposits on the network stays: it is what finds them for their owner, and it goes by itself some time after they are taken back.
     const plans = Boolean(s.account) && await scheduledPlans(tx), scheduledPaymentPlansErased = plans ? (await tx.query("DELETE FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2 AND state IN ('CANCELLED','CLOSED')", [tenantId, s.account])).rowCount : 0;
     const scheduledPaymentPlansKept = plans ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2', [tenantId, s.account])).rows[0]!.n : 0;
+    // A purchase under way stays until it is over: it is how its owner finds the payment again. It goes by itself some time later.
+    const purchases = Boolean(s.account) && await rampOperations(tx), fiatPurchasesErased = purchases ? (await tx.query("DELETE FROM ramp_operations WHERE tenant_id=$1 AND wallet=$2 AND state IN ('DELIVERED','EXPIRED','CANCELLED','FAILED','REFUNDED')", [tenantId, s.account])).rowCount : 0;
+    const fiatPurchasesKept = purchases ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM ramp_operations WHERE tenant_id=$1 AND wallet=$2', [tenantId, s.account])).rows[0]!.n : 0;
     // Execution records — Bitcoin transfer runs included — are financial records and stay under retention; only Support texts about them are erased.
     const result = { supportTextsErased: deleted, keptByLegalHold: held, auditSkeletonRetained: true, executionRecordsNotInScope: true,
-      workflowRunRecordsNotInScope: true, deletedAttemptTombstonesRetained: true, lookupFingerprintsRetainedUntilQuarterKeyDestroyed: true, scheduledPaymentPlansErased, scheduledPaymentPlansKept };
+      workflowRunRecordsNotInScope: true, deletedAttemptTombstonesRetained: true, lookupFingerprintsRetainedUntilQuarterKeyDestroyed: true, scheduledPaymentPlansErased, scheduledPaymentPlansKept, fiatPurchasesErased, fiatPurchasesKept };
     await recordAudit(tx, tenantId, { actor: 'cli', kind: 'PRIVACY_ERASURE_APPLIED', outcome: 'OK', target: requestId, detail: { erased: deleted, keptByLegalHold: result.keptByLegalHold } });
     await complete(tx, tenantId, requestId, result);
     return { requestId, ...result };

@@ -33,6 +33,7 @@
  *   knowledge-migrate                                                  applies certified 0050 on schema 49 (published documentation for the assistant)
  *   automation-wallets-migrate                                         applies certified 0051 on schema 50 (the automation wallet mechanism)
  *   scheduled-payments-migrate                                         applies certified 0052 on schema 51 (scheduled Solana payments)
+ *   ramp-migrate                                                       applies certified 0053 on schema 52 (purchases with fiat money)
  *   flight-followups-migrate                                             applies certified 0045 on exact schema 44 (operator campaign messages)
  *   origin-backfill [--approvals-complete-since ISO] [--assert-approvals-never-purged] [--apply --approval-ref REF]
  *                                                                         dry run by default; --apply records only missing origins (audited)

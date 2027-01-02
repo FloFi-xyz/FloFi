@@ -253,6 +253,12 @@ async function main(): Promise<void> {
     const parts = await import('./scheduled-payments.ts').then(m => m.loadScheduledPaymentsWorker(process.env, db, config.tenantId, logger)).catch(loadFailed('SCHEDULED_PAYMENTS_WORKER_LOAD_FAILED'));
     if ('disabled' in parts) logger.error('scheduled_payment.worker_disabled', disabledFields(parts)); else { scheduledPayments = parts; logger.info('scheduled_payment.worker_enabled', {}); }
   }
+  // BUILD-FLOFI-UNIVERSAL-ONRAMP-001: looks on the network for purchases a provider confirmed, opt-in with a provider's own flag and optional migration 0053. It pays and signs nothing. Off: nothing changes.
+  let ramp: { readonly sweep: () => Promise<unknown> } | null = null;
+  if (Object.keys(process.env).some(name => name.startsWith('FLOFI_RAMP_'))) {
+    const parts = await import('./ramp.ts').then(m => m.loadRampWorker(process.env, db, config.tenantId, logger)).catch(loadFailed('RAMP_WORKER_LOAD_FAILED'));
+    if ('disabled' in parts) logger.warn('ramp.worker_disabled', disabledFields(parts)); else { ramp = parts; logger.info('ramp.worker_enabled', {}); }
+  }
   const handlers = { ...automations?.handlers, ...delegation?.handlers, ...workflowRuns?.handlers, ...backend.handlers };
   // BUILD-CLOUD-PARITY-001: a worker serves only its deployment's tenant, so a shared database never mixes deployments' runs.
   // BUILD-AUTOMATION-001: and it claims only the work kinds it has handlers for: another service's items are left to that service
@@ -269,6 +275,8 @@ async function main(): Promise<void> {
       // reconciliation sweep or the automation sweep still fails `work.sweep`; the delegation and workflow-run sweeps log their own closed cause.
       // On its own: a slow Solana node must not hold the other sweeps, and one pass at a time is its own rule. Stopping in the middle loses nothing (`scheduled-payments/runner.ts`).
       void scheduledPayments?.sweep().catch((error: unknown) => logger.warn('scheduled_payment.sweep_failed', loadFailureFields(error)));
+      // On its own too: it reads chains and is one pass at a time.
+      void ramp?.sweep().catch((error: unknown) => logger.warn('ramp.sweep_failed', loadFailureFields(error)));
       const settled = (pass: Promise<unknown> | undefined) => pass?.then(() => null, (error: unknown) => ({ error })) ?? null;
       const [reconciliation, automation] = await Promise.all([
         // A pass that failed deleted nothing for certain: the next sweep prunes again.
@@ -279,6 +287,7 @@ async function main(): Promise<void> {
         settled(automations?.sweep()),
         prune && !scheduledPayments && import('./scheduled-payments.ts').then(m => m.pruneStoppedPayments(db, config.tenantId, startedAt))
           .catch((error: unknown) => logger.warn('scheduled_payment.prune_failed', loadFailureFields(error))),
+        prune && import('./ramp.ts').then(m => m.pruneRamps(db, config.tenantId, startedAt)).catch((error: unknown) => logger.warn('ramp.prune_failed', loadFailureFields(error))),
         delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
         // Its own once-a-minute gate counts from the start of the sweep: counted from after its first query, an exact minute could read as a little less.

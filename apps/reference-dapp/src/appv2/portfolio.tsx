@@ -39,6 +39,7 @@ import { StrategiesLine } from './strategies';
 import { watchOptionsOf } from './guardian-draft';
 import type { GuardianOpener } from './guardian-prepare';
 import { useNowTime, usePositionGuardians } from './guardians';
+import { AddFundsButton, FundsStatus } from './add-funds';
 import styles from './page.module.css';
 import own from './portfolio.module.css';
 
@@ -430,7 +431,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
     <div className={styles.column}>
-      <h1 className={styles.title}>{tr('Portfolio')}</h1>
+      <div className={own.top}><h1 className={styles.title}>{tr('Portfolio')}</h1><AddFundsButton className={styles.primary}/></div>
+      <FundsStatus/>
 
       {!connected ? overview.restoring ? <WaitingLine className={styles.state}>{tr('Restoring wallet…')}</WaitingLine> : <p className={styles.state} role="status">{tr('Connect a wallet to see its balances.')}</p> : <>
         <Headline leading={leading} language={language}/>

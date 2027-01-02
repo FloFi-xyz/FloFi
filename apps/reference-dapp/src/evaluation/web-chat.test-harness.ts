@@ -34,7 +34,7 @@ const OWN_SOLANA = FIXTURE_SOLANA, deviceOptions = Intl.DateTimeFormat.prototype
 const f = vi.hoisted(() => ({
   store: null as unknown, language: 'EN' as 'EN' | 'PT', evm: null as string | null, solana: null as string | null, agent: true, selected: null as string | null,
   /** The account the browser is signed in to, and the database's rows of each account. */ session: null as string | null, contacts: {} as Record<string, unknown[]>, wallets: {} as Record<string, unknown[]>,
-  /** Every write the database took, in order. */ writes: [] as string[], /** The next create is committed and its answer lost on the way back. */ lost: false,
+  /** Every write the database took, in order. */ writes: [] as string[], /** The next create is committed and its answer lost on the way back. */ lost: false, addFunds: false,
   guardians: null as unknown as () => Promise<unknown>, prepare: null as unknown as (owner: unknown, request: unknown) => Promise<unknown>, interpret: null as unknown as (input: unknown) => Promise<unknown>, reads: [] as string[], snapshot: null as unknown, pages: [] as string[], overview: null as unknown,
 }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useSyncExternalStore: (_: unknown, read: () => unknown) => read() }));
@@ -129,6 +129,7 @@ export type WebOptions = {
   /** Whose answers these are: the provider, its model and `fetch` (the scripted one, or the real one for the paid evaluation). */ readonly provider: { readonly id: ProviderId; readonly model: string; readonly key: string; readonly fetch: typeof fetch; readonly timeoutMs?: number };
   readonly toolkit?: CopilotToolkit | null; readonly language?: 'EN' | 'PT'; readonly solana?: boolean; readonly guardians?: readonly GuardianRule[]; readonly plans?: readonly StoredPlan[];
   /** False: the conversation as it is without the agent (the interpreter), for a baseline. */ readonly agent?: boolean; /** Where FloFi's own public reads go in the paid evaluation. Absent: nowhere, and an attempt is kept in `refused`. */ readonly network?: typeof fetch;
+  /** A provider of purchases with money is on in this deployment. */ readonly funds?: boolean;
   readonly telemetry?: (record: CopilotTelemetry) => void; readonly env?: Readonly<Record<string, string | undefined>> };
 export type WebTurn = { /** FloFi's messages after the person's. */ readonly said: readonly ChatMessage[]; readonly text: string; readonly chat: FlofiConversation;
   /** What the server returned to the browser, one for each request of this turn. */ readonly results: readonly CopilotAgentResult[]; readonly reads: readonly string[] };
@@ -145,7 +146,7 @@ export async function openWebChat(options: WebOptions) {
   forgetAccountWrites(); invalidateSavedRecipients();
   const mine = account(), theirs = otherAccount();
   Object.assign(f, { language: options.language ?? 'EN', evm: OWN_EVM, solana: options.solana ? OWN_SOLANA : null, agent: options.agent !== false, selected: null, session: MINE, contacts: { [MINE]: mine.contacts, [THEIRS]: theirs.contacts }, wallets: { [MINE]: mine.wallets, [THEIRS]: theirs.wallets },
-    writes: [], lost: false, reads: [], snapshot: fixtureSnapshot(), pages: [], guardians: async () => guardiansView(options.guardians ?? [loanGuardian, pegGuardian]) });
+    writes: [], lost: false, addFunds: options.funds === true, reads: [], snapshot: fixtureSnapshot(), pages: [], guardians: async () => guardiansView(options.guardians ?? [loanGuardian, pegGuardian]) });
   const prepared: { readonly owner: unknown; readonly request: unknown }[] = [];
   // What the server built for a Guardian: a figure FloFi worked out of the person's own position, which only this page may show.
   f.prepare = async (owner, request) => { prepared.push({ owner, request }); const workflow = emptyWorkflow('workflow-prepared');
@@ -162,7 +163,7 @@ export async function openWebChat(options: WebOptions) {
     return new Response(new ReadableStream<Uint8Array>({ async start(controller) {
       const line = (value: unknown) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`)); } catch { /* the page left */ } };
       // As `server/copilot-web.ts` runs a turn: the page's language when the browser names none, the tools of the surface, and the lean start only where the provider takes it.
-      const result = await runCopilotAgent({ replyLanguage: f.language, ...request }, { transport, settings, toolkit, surface: 'WEB', budget: agentBudget(env), leanStart: agentLeanStart(provider.id), onEvent: line, ...init?.signal ? { signal: init.signal } : {}, ...telemetry })
+      const result = await runCopilotAgent({ replyLanguage: f.language, ...request }, { transport, settings, toolkit, surface: 'WEB', budget: agentBudget(env), leanStart: agentLeanStart(provider.id), funds: f.addFunds, onEvent: line, ...init?.signal ? { signal: init.signal } : {}, ...telemetry })
         .catch((): CopilotAgentResult => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }));
       results.push(result); line({ type: 'result', result }); controller.close();
     } }), { headers: { 'content-type': 'application/x-ndjson' } });
@@ -202,7 +203,7 @@ export async function openWebChat(options: WebOptions) {
   let held!: ReturnType<typeof useCopilotAccount>, chat!: FlofiConversation;
   function render(): FlofiConversation {
     store();
-    held = accountHost.render(() => useCopilotAccount({ scope, conversation: conversationId, shell: shell() }));
+    held = accountHost.render(() => useCopilotAccount({ scope, conversation: conversationId, shell: shell(), addFunds: f.addFunds }));
     return chat = chatHost.render(() => useFlofiConversation({ owner: owner(), epoch: 0, bridge: bridge(held), direct: true, interfaceLanguage: f.language, accountScope: scope, conversation: { id: conversationId } } as never));
   }
   /** Renders while something is being answered, as React would, until nothing is. */

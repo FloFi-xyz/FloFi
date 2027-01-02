@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: a person's purchases with fiat money, for the verified account of the request.
+ *
+ *   start    writes the purchase down, with the block the network is at, before the provider is asked for anything
+ *   bind     the provider's reference, once
+ *   report   what the person's own session with the provider read of it. A hint: it never makes a delivery
+ *   list     what there is, after looking on the network for the payments that are confirmed and due (at most once each `next_check_at`, whoever asks)
+ *
+ * The destination is always an address of this account, read from its verified wallets and never taken from the browser's word. FloFi pays nothing, receives nothing and adds no fee.
+ */
+import type { EnabledRamp } from './config.ts';
+import type { DeliveryReader } from './delivery.ts';
+import { afterSignal, AWAITING_TTL_MS, CREATED_TTL_MS, fiatDecimal, fiatMinor, lapsed, nextDeliveryCheck, PROCESSING_TTL_MS } from './operation.ts';
+import type { RampOperation, RampStore } from './pg-store.ts';
+import { rampProvider, rampRoute, rampRouteOf } from './providers.ts';
+import type { RampOverview, RampReport, RampRequest, RampView } from './views.ts';
+
+export type AccountWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
+type Log = (event: string, fields: Readonly<Record<string, string | number | undefined>>) => void;
+export type RampDeps = { readonly store: RampStore; readonly ramps: readonly EnabledRamp[]; readonly reader: DeliveryReader; readonly now: () => Date; readonly log: Log };
+const LEASE_MS = 90_000, SHOWN_OVER = 10, SETTLED_AT_ONCE = 3;
+/** The most one purchase may be written down for. The provider has its own limits, and says so on its page. */
+const MOST_MINOR = 10_000_000;
+const fail = (code: string): never => { throw new Error(code); };
+
+export function rampView(o: RampOperation): RampView {
+  const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN');
+  return { id: o.operationId, provider: o.provider, providerName: rampProvider(o.provider)?.name ?? o.provider, test: o.environment === 'sandbox', state: o.state, code: o.code, fiat: o.fiat, amount: fiatDecimal(o.fiatMinor), method: o.method, route,
+    wallet: o.wallet, received: o.delivery?.amount ?? null, tx: o.delivery?.tx ?? null, reference: o.providerRef, createdAt: o.createdAt.toISOString(), updatedAt: o.updatedAt.toISOString() };
+}
+
+/** Looks for one confirmed payment on the network. It is delivered by the transfer the provider named, or by the only one it can be. Anything else stays undecided and says so. */
+export async function settleRamp({ store, reader, now, log }: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, o: RampOperation): Promise<'DELIVERED' | 'WAITING' | 'GIVEN_UP'> {
+  const route = rampRouteOf(o.network, o.asset) ?? fail('RAMP_ROUTE_UNKNOWN'), paidAt = o.paidAt ?? fail('RAMP_STATE_INVALID');
+  const later = () => nextDeliveryCheck(o.checks + 1, paidAt, now());
+  const wait = async (next: Date | null, through: number | null, code: string | null) => {
+    await store.wait(o, { next, through, code: next ? null : code, counted: true });
+    if (!next) log('ramp.delivery_undecided', { operation: o.operationId, code: code ?? undefined });
+    return next ? 'WAITING' as const : 'GIVEN_UP' as const;
+  };
+  const read = await reader.read(route, { wallet: o.wallet, from: o.scannedPosition === null ? o.fromPosition : o.scannedPosition + 1, since: o.createdAt }).catch((cause: unknown) => {
+    log('ramp.delivery_read_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' });
+    return null;
+  });
+  if (!read) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
+  const taken = read.found.length ? await store.claimed(o.network, read.found.map(item => item.tx)) : new Set<string>(), found = read.found.filter(item => !taken.has(`${item.tx}:${item.index}`));
+  if (!found.length) return wait(later(), read.through, 'RAMP_DELIVERY_NOT_SEEN');
+  const named = found.filter(item => item.tx === (o.network.startsWith('eip155:') ? o.providerTx?.toLowerCase() : o.providerTx)), one = named.length === 1 ? named[0]! : found.length === 1 && !await store.rivals(o) ? found[0]! : null;
+  // Two transfers that fit, or two payments that wait for one: it is not FloFi's to choose. The money is in the wallet either way, and the Portfolio shows it.
+  if (!one) return wait(null, null, 'RAMP_DELIVERY_AMBIGUOUS');
+  if (!await store.deliver(o, one, now())) return wait(later(), null, 'RAMP_DELIVERY_NOT_SEEN');
+  log('ramp.delivered', { operation: o.operationId, provider: o.provider, seconds: Math.round((now().getTime() - paidAt.getTime()) / 1000) });
+  return 'DELIVERED';
+}
+
+export function createRampService(deps: RampDeps) {
+  const { store, ramps, reader, now, log } = deps;
+  /** An operation that time ended is over from the first read on, and a late answer of the provider still moves it. */
+  const current = async (o: RampOperation): Promise<RampOperation> => lapsed(o.state, o.updatedAt, now()) && await store.move(o, 'EXPIRED', now(), { code: 'RAMP_NO_PAYMENT_SEEN' }) ? store.find(o.accountId, o.operationId) : o;
+  return {
+    async overview(accountId: string, wallets: readonly AccountWallet[], appId: string | null): Promise<RampOverview> {
+      // Several confirmed payments are looked for together, each at its own time. One that cannot be read never hides the list.
+      const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId);
+      await Promise.all(due.map(o => settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' }); })));
+      const operations = await Promise.all((await store.list(accountId, SHOWN_OVER)).map(current));
+      return { appId, wallets: wallets.map(({ namespace, address }) => ({ ecosystem: namespace === 'eip155' ? 'evm' as const : 'solana' as const, address })), operations: operations.map(rampView),
+        providers: ramps.map(({ provider, environment }) => ({ id: provider.id, name: provider.name, test: environment === 'sandbox', fiat: provider.fiat, methods: provider.methods, routes: provider.routes })) };
+    },
+    async start(accountId: string, requestKey: string, asked: RampRequest, wallets: readonly AccountWallet[]): Promise<RampView> {
+      const { provider, environment } = ramps.find(item => item.provider.id === asked.provider) ?? fail('RAMP_PROVIDER_NOT_ENABLED'), route = rampRoute(provider, asked.route) ?? fail('RAMP_COMBINATION_UNSUPPORTED');
+      const fiat = provider.fiat.find(known => known === asked.fiat) ?? fail('RAMP_COMBINATION_UNSUPPORTED'), method = provider.methods.find(known => known === asked.method) ?? fail('RAMP_COMBINATION_UNSUPPORTED');
+      const minor = fiatMinor(asked.amount) ?? fail('RAMP_AMOUNT_INVALID');
+      if (minor > MOST_MINOR) fail('RAMP_AMOUNT_TOO_HIGH');
+      const namespace = route.ecosystem === 'evm' ? 'eip155' : 'solana', address = route.ecosystem === 'evm' ? asked.wallet.toLowerCase() : asked.wallet;
+      if (!wallets.some(wallet => wallet.namespace === namespace && wallet.address === address)) fail('RAMP_WALLET_NOT_YOURS');
+      // Without the network's position a delivery could not be told from an older transfer, so nothing starts. A test sends nothing to a network.
+      const fromPosition = environment === 'production' ? await reader.position(route).catch(() => fail('RAMP_NETWORK_UNAVAILABLE')) : null;
+      const { operation, created } = await store.create(accountId, requestKey, { direction: 'ON', provider: provider.id, environment, fiat, fiatMinor: minor, method, network: route.network, asset: route.asset, wallet: address, fromPosition }, now());
+      if (created) log('ramp.started', { operation: operation.operationId, provider: provider.id, environment, route: route.id });
+      return rampView(operation);
+    },
+    async bind(accountId: string, operationId: string, reference: string): Promise<RampView> { return rampView(await store.bind(accountId, operationId, reference, now())); },
+    async report(accountId: string, operationId: string, { signal, transaction }: RampReport): Promise<RampView> {
+      const found = await store.find(accountId, operationId);
+      // Nothing can have been paid for an operation the provider never opened.
+      const to = found.providerRef === null ? null : afterSignal(found.state, signal);
+      if (to && await store.move(found, to, now(), { providerTx: transaction })) log('ramp.reported', { operation: operationId, provider: found.provider, from: found.state, to });
+      return rampView(await store.find(accountId, operationId));
+    },
+    /** The person gives up on a payment they did not make. What the provider already has goes on. */
+    async cancel(accountId: string, operationId: string): Promise<RampView> {
+      const found = await store.find(accountId, operationId);
+      if (found.state !== 'CREATED' && found.state !== 'AWAITING_PAYMENT') fail('RAMP_CANNOT_CANCEL');
+      await store.move(found, 'CANCELLED', now(), { code: 'RAMP_CANCELLED_BY_PERSON' });
+      return rampView(await store.find(accountId, operationId));
+    },
+  };
+}
+export type RampService = ReturnType<typeof createRampService>;
+
+/** The worker's pass: the confirmed payments whose owner may not be looking, what time ended, and the message of each delivery. */
+export async function sweepRamps(deps: Pick<RampDeps, 'store' | 'reader' | 'now' | 'log'>, tell: ((o: RampOperation) => Promise<boolean>) | null): Promise<{ readonly read: number; readonly told: number }> {
+  const { store, now, log } = deps, at = now(), due = await store.due(at, 20, LEASE_MS);
+  for (const o of due) await settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: cause instanceof Error ? cause.message.slice(0, 80) : 'UNKNOWN' }); });
+  await store.lapse(at, new Date(at.getTime() - CREATED_TTL_MS), new Date(at.getTime() - AWAITING_TTL_MS), new Date(at.getTime() - PROCESSING_TTL_MS));
+  let told = 0;
+  // A message waits for a channel that answers, for a day. One without a chat to go to has nobody to wait for.
+  for (const o of tell ? await store.untold(new Date(at.getTime() - 86_400_000), 20) : []) if (await tell!(o).catch(() => false)) { await store.told(o.operationId, now()); told++; }
+  return { read: due.length, told };
+}

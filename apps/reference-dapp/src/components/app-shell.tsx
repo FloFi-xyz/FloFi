@@ -358,7 +358,7 @@ function PublishedStudioMetadata() {
 function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, approvalCard, surface = 'workspace', automationId, approvalWallet = null, autoPrepare = false, onViewInFloFi,
   onExecutionPhase, presentation }: ProductNavigation) {
   const { t: tr, language } = useLocale();
-  const { conversationScope = null, accountPresence, loginWallet, selectedWallet: bootstrapSelectedWallet } = useProductBootstrap();
+  const { conversationScope = null, accountPresence, loginWallet, selectedWallet: bootstrapSelectedWallet, addFunds } = useProductBootstrap();
   // APPV2 (conversation history): the conversation identity the V2 presentation gives the chat; absent on every other surface.
   const conversationBinding = useContext(ConversationBindingContext);
   // Server HTML is visible before handlers and initial canvas preferences are ready.
@@ -1543,7 +1543,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const wholeHeld = !groupedPrimary || workflowRunHere.started ? null : authoringIncomplete ? heldReason : checkingSimulation || !workflowRunHere.canReview ? 'Checking whether simulation is available on this network…' : null;
   const wholeReview = !groupedPrimary || workflowRunHere.started ? null : { ...wholeReviewStatus(workflowRunHere), open: () => setTab('Execute'),
     start: walletIssue || batchRunBlocked || wholeHeld ? null : () => { setTab('Simulate'); return chatInitiated(() => workflowRunHere.startReview()); } };
-  const account = useCopilotAccount({ scope: conversationScope, conversation: conversationBinding?.id ?? String(workflowEpoch), shell: accountShell });
+  const account = useCopilotAccount({ scope: conversationScope, conversation: conversationBinding?.id ?? String(workflowEpoch), shell: accountShell, addFunds });
   const conversation = useFlofiConversation({ owner, epoch: workflowEpoch, direct: chatSurface, conversation: chatSurface ? conversationBinding : null, selectedWallet: conversationBinding ? chosenWallet : null,
     interfaceLanguage: language === 'PT' ? 'PT' : 'EN',
     // HOTFIX-P1-CHAT-RECOVERY: where the Editor keeps its Canvas (/app), this tab also keeps the signed-in account's conversation per workflow.

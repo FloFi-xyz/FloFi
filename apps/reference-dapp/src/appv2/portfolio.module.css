@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): what the Portfolio board gains from the whole snapshot, on the page's own cards (`page.module.css`) and tokens. */
+.top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .headline { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
 .headline h2 { margin: 0; }
 /* The figure and its state are one line, so a partial total is never read without the word. */

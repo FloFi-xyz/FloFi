@@ -207,6 +207,12 @@ provider's key; a missing key makes that channel unavailable (fail closed) and i
 `OPENAI_COPILOT_*` bootstrap stays OpenAI-only. Both keys are server-side Vercel variables (Production, and Preview only if a Preview
 should call the provider); neither belongs on the Railway API or worker, and neither may be `NEXT_PUBLIC_*`.
 
+### Buying crypto with money (BUILD-FLOFI-UNIVERSAL-ONRAMP-001)
+
+| Variable | Purpose | Secret | Where | Default / when missing |
+| --- | --- | --- | --- | --- |
+| `FLOFI_RAMP_PRIVY_MOONPAY` | Add funds with PIX through Privy and MoonPay. A production deployment takes only `production`, any other only `sandbox` (test payments). Migration 0053 and the steps of [RAMP.md](RAMP.md) come first. `disabled` stops it and keeps the privacy notice | no | web and worker | off: nothing is offered |
+
 ### Published documentation for the assistant (BUILD-FLOFI-AGENTIC-RAG-001)
 
 | Variable | Purpose | Secret | Where | Default / when missing |

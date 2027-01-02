@@ -13,6 +13,8 @@ import { SettingsDialog } from './settings';
 import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
 import type { ShellView } from '../components/app-shell';
 import { floFiWalletProviderKey } from '../wallet/flofi-wallet-sync';
+import { useFundsOffered } from './add-funds';
+import { openAddFunds } from '../state/add-funds';
 import styles from './wallet.module.css';
 
 /**
@@ -68,7 +70,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const card = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuId = useId();
-  const active = wallet.active;
+  const active = wallet.active, funds = useFundsOffered();
   // The wallet's verified value: the Portfolio page's own read, shared (one request for both; see portfolio-store.ts). Shown only for the
   // wallet that read is about; while it is being read there is no figure, and when it has none the card says so. Never a zero by default (`walletWorth`).
   const balances = useDisplayedPortfolio(wallets.evm, wallets.solana, active);
@@ -199,6 +201,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
           {(['light', 'dark'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.theme === value}
             onClick={event => { settings.setTheme(settings.theme === 'dark' ? 'light' : 'dark'); focusOther(event.currentTarget); }}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
       <div className={styles.divider} role="separator"/>
+      {funds && <button type="button" role="menuitem" className={styles.item} onClick={choose(() => { closeDrawer(); openAddFunds(); })}>{tr('Add funds')}</button>}
       {/* Switch wallet switches: to the other ecosystem's connected wallet, or through the existing connection flow for it (a cancel or a refusal
           keeps the wallet shown). The wallets of this browser and of the account are still managed on Credentials, in the navigation. */}
       <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy || !wallet.switchWallet}

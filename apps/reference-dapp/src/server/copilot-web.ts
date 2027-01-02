@@ -19,6 +19,7 @@ import { copilotToolkit } from './copilot-toolkit';
 import { agentBudget, agentLeanStart, copilotAgentEnabled, runCopilotAgent } from './copilot-agent';
 import { COPILOT_AGENT_VERSION, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
 import { started } from '../platform/bounded-reads';
+import { enabledRamps } from '../ramp/config';
 import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
 import { platformStateHost } from './platform-state-host';
@@ -132,7 +133,7 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
     settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
     limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
     toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env, undefined, webMarketTools())) : null,
-    budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB',
+    budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB', funds: enabledRamps(process.env).length > 0,
     billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest, leanStart: agentLeanStart(provider),
     ...stream?.onEvent ? { onEvent: stream.onEvent } : {}, ...stream?.signal ? { signal: stream.signal } : {} });
   if (records.length) {

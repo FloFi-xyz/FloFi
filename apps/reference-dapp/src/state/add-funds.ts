@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+/**
+ * BUILD-FLOFI-UNIVERSAL-ONRAMP-001: adding funds with fiat money, in the page: whether its dialog is open and with what, and the steps of one purchase with the server (`app/ramp-action.ts`) and with the
+ * provider (`ramp/privy-moonpay.ts`).
+ *
+ * One press of the button is one purchase (`requestKey`). It is written down before the provider is asked for anything, and its reference is kept before the payment page opens, so a page that is closed or
+ * reloaded finds the purchase again. What the provider says is only reported; the server decides what arrived.
+ */
+import { useSyncExternalStore } from 'react';
+import { bindRamp, cancelRamp, rampOverview, reportRamp, startRamp } from '../app/ramp-action';
+import type { PrivyPurchase, PrivyRamp } from '../ramp/privy-moonpay';
+import type { RampMethod } from '../ramp/providers';
+import type { RampOverview, RampProviderView, RampView } from '../ramp/views';
+
+/** What the dialog opens with: what a person already said, in the chat. Null: not said. */
+export type FundsPrefill = { readonly amount: string | null; readonly routeId: string | null };
+type Shown = { readonly open: boolean; readonly prefill: FundsPrefill; /** Counts the openings, so each starts from its own prefill. */ readonly opening: number; /** The purchase to show, when one was pressed. */ readonly item: string | null };
+const CLOSED: Shown = { open: false, prefill: { amount: null, routeId: null }, opening: 0, item: null };
+let shown: Shown = CLOSED;
+const listeners = new Set<() => void>();
+const publish = (next: Shown) => { shown = next; for (const listener of listeners) listener(); };
+export const openAddFunds = (prefill: FundsPrefill = CLOSED.prefill, item: string | null = null): void => publish({ open: true, prefill, item, opening: shown.opening + 1 });
+export const closeAddFunds = (): void => { if (shown.open) publish({ ...shown, open: false }); };
+export const useAddFunds = (): Shown => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => shown, () => CLOSED);
+
+/** Typed money as the page's language writes it ("1.000,50" in Portuguese, "1,000.50" in English), as a canonical decimal; null when it is not one. Never read as the other language's number. */
+export function typedMoney(value: string, language: 'EN' | 'PT'): string | null {
+  const [group, mark] = language === 'PT' ? ['.', ','] : [',', '.'], text = value.trim().replace(/^R\$\s*/, ''), [whole = '', cents, more] = text.split(mark!);
+  if (more !== undefined || cents !== undefined && !/^\d{1,2}$/.test(cents) || !(/^\d{1,9}$/.test(whole) || new RegExp(`^\\d{1,3}(\\${group}\\d{3}){1,2}$`).test(whole))) return null;
+  const canonical = `${whole.replaceAll(group!, '').replace(/^0+(?=\d)/, '')}${cents === undefined ? '' : `.${cents.padEnd(2, '0')}`}`;
+  return Number(canonical) > 0 ? canonical : null;
+}
+/** A canonical decimal as the field shows it. */
+export const shownMoney = (amount: string, language: 'EN' | 'PT'): string => language === 'PT' ? amount.replace('.', ',') : amount;
+
+const CODE = /^[A-Z][A-Z0-9_]{2,80}$/, codeOf = (cause: unknown) => cause instanceof Error && CODE.test(cause.message) ? cause.message : 'RAMP_UNAVAILABLE';
+const settled = async <T>(answer: Promise<{ ok: true; value: T } | { ok: false; code: string }>): Promise<T> => { const result = await answer.catch(() => ({ ok: false as const, code: 'RAMP_UNAVAILABLE' })); if (!result.ok) throw new Error(result.code); return result.value; };
+export const readRamps = (scope: string | null): Promise<RampOverview> => settled(rampOverview(scope));
+export const cancelPurchase = (id: string, scope: string | null): Promise<RampView> => settled(cancelRamp(id, scope));
+
+/** The provider's page, opened by the press itself (a browser refuses a window that opens later) and sent to the payment once there is one. */
+export type PaymentWindow = { readonly go: (url: string) => void; readonly close: () => void };
+export function paymentWindow(): PaymentWindow | null {
+  const opened = window.open('about:blank', '_blank');
+  if (!opened) return null;
+  return { close: () => opened.close(), go: url => { opened.opener = null; opened.location.replace(url); } };
+}
+export type Asked = { readonly provider: RampProviderView; readonly routeId: string; readonly amount: string; readonly wallet: string };
+const purchaseOf = ({ provider, routeId, amount, wallet }: Asked): PrivyPurchase => ({ environment: provider.test ? 'sandbox' : 'production', fiat: provider.fiat[0]!, amount, method: provider.methods[0]! as RampMethod, route: provider.routes.find(route => route.id === routeId)!, wallet });
+export const quoteOf = (ramp: PrivyRamp, asked: Asked, signal?: AbortSignal) => ramp.quote(purchaseOf(asked), signal).catch((cause: unknown) => { if (codeOf(cause) === 'RAMP_SIGN_IN_REQUIRED') throw cause; return { status: 'UNAVAILABLE' as const }; });
+/** One purchase, from the press to the open payment page. It fails whole: the window is closed, and what was written down is cancelled. */
+export async function startPurchase(ramp: PrivyRamp, asked: Asked, requestKey: string, page: PaymentWindow, scope: string | null, returnTo: string): Promise<{ readonly view: RampView; readonly url: string }> {
+  const purchase = purchaseOf(asked);
+  let written: RampView | null = null;
+  try {
+    // The provider's word of now, for exactly this purchase: what the form checked may be minutes old.
+    const quote = await quoteOf(ramp, asked);
+    if (quote.status !== 'AVAILABLE') throw new Error(quote.status === 'NOT_OFFERED' ? 'RAMP_METHOD_NOT_OFFERED' : 'RAMP_QUOTE_UNAVAILABLE');
+    written = await settled(startRamp(requestKey, { provider: asked.provider.id, fiat: purchase.fiat, amount: asked.amount, method: purchase.method, route: asked.routeId, wallet: asked.wallet }, scope));
+    const session = await ramp.session(purchase, quote.paymentMethod, returnTo), view = await settled(bindRamp(written.id, session.reference, scope));
+    page.go(session.url);
+    return { view, url: session.url };
+  } catch (cause) {
+    page.close();
+    if (written) await cancelPurchase(written.id, scope).catch(() => undefined);
+    throw new Error(codeOf(cause), { cause });
+  }
+}
+const LATE_MS = 7 * 86_400_000;
+/** Ended without a payment that anybody saw. Only the person's own browser can ask the provider, so a payment made after all is found when they come back. */
+const late = (item: RampView, now = Date.now()): boolean => (item.state === 'EXPIRED' || item.state === 'CANCELLED') && item.reference !== null && now - Date.parse(item.createdAt) < LATE_MS;
+/** One look at the purchases: the provider's status of each that waits for it, reported when it says something new, and then everything as the server has it. `again`: those that ended unpaid too. */
+export async function followPurchases(ramp: PrivyRamp | null, operations: readonly RampView[], scope: string | null, again = false): Promise<{ readonly overview: RampOverview; /** What arrived since the last look: the balances every surface shows are old. */ readonly arrived: RampView | null }> {
+  const asked = operations.filter(item => item.reference !== null && (item.state === 'AWAITING_PAYMENT' || item.state === 'PROCESSING' || again && late(item))).slice(0, 5);
+  if (ramp) await Promise.all(asked.map(async item => {
+    const report = await ramp.status(item.test ? 'sandbox' : 'production', item.reference!).catch(() => null);
+    if (report && report.signal !== item.state) await settled(reportRamp(item.id, report, scope)).catch(() => undefined);
+  }));
+  const overview = await readRamps(scope);
+  return { overview, arrived: overview.operations.find(item => item.state === 'DELIVERED' && operations.some(before => before.id === item.id && before.state !== 'DELIVERED')) ?? null };
+}
+
+/** What this page knows of the account's purchases: one copy, for the dialog and the Portfolio's line. Never written to the device. */
+type Known = { readonly scope: string | null; readonly overview: RampOverview | null; readonly failure: string | null; /** The payment page of a purchase this page opened. */ readonly pages: Readonly<Record<string, string>>; /** What arrived while this page was open. */ readonly arrived: RampView | null };
+const UNKNOWN: Known = { scope: null, overview: null, failure: null, pages: {}, arrived: null };
+let known: Known = UNKNOWN, reading: { readonly scope: string | null; readonly done: Promise<void> } | null = null;
+const readers = new Set<() => void>();
+const learn = (scope: string | null, next: Partial<Omit<Known, 'scope'>>) => { known = { ...known.scope === scope ? known : UNKNOWN, ...next, scope }; for (const reader of readers) reader(); };
+export const ramps = (scope: string | null): Known => known.scope === scope ? known : UNKNOWN;
+export const useRamps = (scope: string | null): Known => { const now = useSyncExternalStore(listener => { readers.add(listener); return () => { readers.delete(listener); }; }, () => known, () => UNKNOWN); return now.scope === scope ? now : UNKNOWN; };
+export const learnRamps = learn;
+/** Reads them, once for everyone who asks at the same time. */
+export function loadRamps(scope: string | null): Promise<void> {
+  if (reading?.scope === scope) return reading.done;
+  const done = readRamps(scope).then(overview => learn(scope, { overview, failure: null }), (cause: unknown) => learn(scope, { failure: codeOf(cause) })).finally(() => { if (reading?.done === done) reading = null; });
+  reading = { scope, done };
+  return done;
+}
+export const learnPurchase = (scope: string | null, view: RampView, url?: string): void => { const { overview, pages } = ramps(scope); if (overview) learn(scope, { overview: { ...overview, operations: [view, ...overview.operations.filter(item => item.id !== view.id)] }, ...url ? { pages: { ...pages, [view.id]: url } } : {} }); };
+/** One look, kept. Resolves to what arrived. */
+export async function lookAgain(ramp: PrivyRamp | null, scope: string | null, again = false): Promise<RampView | null> {
+  const { overview, arrived } = await followPurchases(ramp, ramps(scope).overview?.operations ?? [], scope, again);
+  learn(scope, { overview, failure: null, ...arrived ? { arrived } : {} });
+  return arrived;
+}
+export const forgetArrived = (scope: string | null): void => { if (ramps(scope).arrived) learn(scope, { arrived: null }); };
+/** How long until the next look, `looks` after the first: soon while the person pays, then rarely. */
+export const followDelay = (looks: number): number => looks < 24 ? 5_000 : looks < 60 ? 15_000 : 60_000;
+export const underWay = (item: RampView): boolean => item.state === 'AWAITING_PAYMENT' || item.state === 'PROCESSING' || item.state === 'PAID' && item.code === null && !item.test;
+/** Paid, and the person has to look for themselves. */
+export const unresolved = (item: RampView): boolean => item.state === 'PAID' && item.code !== null;
+export const canCheckAgain = late;

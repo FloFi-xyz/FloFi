@@ -5158,6 +5158,34 @@
     "app.state.strategies": {
       "path": "apps/reference-dapp/src/state/strategies.test.ts",
       "stage": "unit"
+    },
+    "app.ramp.ramp": {
+      "path": "apps/reference-dapp/src/ramp/ramp.test.ts",
+      "stage": "unit"
+    },
+    "app.ramp.ramp.pg": {
+      "path": "apps/reference-dapp/src/ramp/ramp.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.state.add-funds": {
+      "path": "apps/reference-dapp/src/state/add-funds.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.add-funds": {
+      "path": "apps/reference-dapp/src/appv2/add-funds.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.funds-ask": {
+      "path": "apps/reference-dapp/src/domain/funds-ask.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.add-funds": {
+      "path": "apps/reference-dapp/src/evaluation/add-funds.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.certificate-0053.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0053.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -5695,7 +5723,12 @@
     "app.appv2.strategies",
     "app.components.copilot-strategy-results",
     "app.automations.movements",
-    "app.state.strategies"
+    "app.state.strategies",
+    "app.ramp.ramp",
+    "app.state.add-funds",
+    "app.appv2.add-funds",
+    "app.domain.funds-ask",
+    "app.evaluation.add-funds"
   ],
   "modules": [
     {
@@ -7714,7 +7747,8 @@
         "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql",
         "packages/cloud-runtime/optional-migrations/0050_knowledge.sql",
         "packages/cloud-runtime/optional-migrations/0051_automation_wallets.sql",
-        "packages/cloud-runtime/optional-migrations/0052_scheduled_payments.sql"
+        "packages/cloud-runtime/optional-migrations/0052_scheduled_payments.sql",
+        "packages/cloud-runtime/optional-migrations/0053_ramp_operations.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -7762,7 +7796,8 @@
         "cloud-runtime.certificate-0050.pg",
         "app.backend.knowledge-migrate.pg",
         "cloud-runtime.certificate-0051.pg",
-        "cloud-runtime.certificate-0052.pg"
+        "cloud-runtime.certificate-0052.pg",
+        "cloud-runtime.certificate-0053.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -15549,6 +15584,54 @@
         "BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: how strategies did is proved from invented executions on PostgreSQL and from the records the swap, bridge and lending suites settle on their doubles. No live price, model or hosted history was read, and no browser profile opens it.",
         "Payments, borrowing, repayments and liquidity are counted and not measured. Interest of a deposit is not in its value. Telegram, WhatsApp, MCP and the Developer API link to it or do not offer it."
       ]
+    },
+    {
+      "id": "ramp--fiat",
+      "primary": "flofi-payments-billing",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-infrastructure-ci",
+        "flofi-security",
+        "flofi-wallet-execution"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/backend/ramp.ts",
+        "apps/reference-dapp/src/app/ramp-action.ts",
+        "apps/reference-dapp/src/appv2/add-funds.module.css",
+        "apps/reference-dapp/src/appv2/add-funds.tsx",
+        "apps/reference-dapp/src/domain/funds-ask.ts",
+        "apps/reference-dapp/src/i18n/pt-add-funds.ts",
+        "apps/reference-dapp/src/ramp/config.ts",
+        "apps/reference-dapp/src/ramp/delivery.ts",
+        "apps/reference-dapp/src/ramp/host.ts",
+        "apps/reference-dapp/src/ramp/operation.ts",
+        "apps/reference-dapp/src/ramp/pg-store.ts",
+        "apps/reference-dapp/src/ramp/privy-moonpay.ts",
+        "apps/reference-dapp/src/ramp/providers.ts",
+        "apps/reference-dapp/src/ramp/service.ts",
+        "apps/reference-dapp/src/ramp/text.ts",
+        "apps/reference-dapp/src/ramp/views.ts",
+        "apps/reference-dapp/src/state/add-funds.ts"
+      ],
+      "suites": [
+        "app.ramp.ramp",
+        "app.ramp.ramp.pg",
+        "app.state.add-funds",
+        "app.appv2.add-funds",
+        "app.domain.funds-ask",
+        "app.evaluation.add-funds",
+        "cloud-runtime.certificate-0053.pg"
+      ],
+      "gaps": [
+        "No purchase was ever made. FloFi's production Privy app has its on-ramp off, so Privy and MoonPay are doubles in every suite and PIX through them is not confirmed.",
+        "Privy's types publish the three on-ramp routes the browser calls and no guide documents them.",
+        "Provider status needs the person's own browser session: somebody who pays and never comes back is not told by FloFi.",
+        "No browser suite signs in an account and opens Add funds. The dialog is covered by component tests, and it was looked at by hand on phone and desktop widths with stand-ins for the server.",
+        "Whether a live model calls add_funds was not measured. Telegram and WhatsApp point to the web app."
+      ]
     }
   ],
   "requiredPostgresSuites": [
@@ -15695,6 +15778,8 @@
     "app.scheduled-payments.scheduled-payments.pg",
     "app.mcp.oauth.external-client.pg",
     "app.workflow-runs.fast-continuation.pg",
-    "app.automations.performance.pg"
+    "app.automations.performance.pg",
+    "app.ramp.ramp.pg",
+    "cloud-runtime.certificate-0053.pg"
   ]
 }

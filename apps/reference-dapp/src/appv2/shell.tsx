@@ -30,6 +30,7 @@ import { EditorArea } from './editor';
 import { ChatStart } from './start';
 import { ProductTour } from './tour';
 import { WalletCard } from './wallet-card';
+import { AddFunds } from './add-funds';
 import { ConversationHistory } from './settings';
 import { beginAnew, noteActivity, rememberWorkflow, takeArriving, visitActive } from './visit-recovery';
 import { accountScopeOf, type LastWorkflow } from '../domain/last-workflow';
@@ -524,6 +525,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
           </div>
         </>}
     </div>
+    {/* BUILD-FLOFI-UNIVERSAL-ONRAMP-001: Add funds, one dialog for everything that opens it. */}
+    <AddFunds host={frame} evm={view.wallets.evm} solana={view.wallets.solana}/>
     {/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour, once per new account, over the real elements above (`tour.tsx`). */}
     <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
       canvasOpen={conversing && view.area !== 'chat' && canvasOpen} surface={`${view.pathname}:${view.area}:${canvasOpen ? 'canvas' : ''}`}

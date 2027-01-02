@@ -20,6 +20,8 @@ import { keyShapedLabel, ecosystemOfAddress, matchSavedRecipients, recipientLabe
 import { credentialLabel, LABEL_MAX } from './credentials';
 import { solanaDisplayAsset } from './solana-asset-catalog';
 import { ACCOUNT_RECALL, accountText as text } from './account-action-text';
+import { answerFunds, FUNDS_AMOUNT, FUNDS_CURRENCIES, FUNDS_DIRECTIONS, FUNDS_METHODS, FUNDS_NETWORKS, FUNDS_RECALL, fundsCardOf, type FundsAsk, type FundsCard } from './funds-ask';
+import { RAMP_PROVIDERS } from '../ramp/providers';
 import type { WalletInventoryEntry } from './wallet-inventory';
 import { figureOfAnother, type WrittenPart } from './written-number';
 import { workflowOwner } from './saved-workflow';
@@ -56,12 +58,15 @@ export type AccountAsk =
   | { readonly area: 'PREFERENCES'; readonly op: 'LANGUAGE'; readonly value: 'EN' | 'PT' } | { readonly area: 'PREFERENCES'; readonly op: 'THEME'; readonly value: 'light' | 'dark' }
   /** REPEAT: their last swap, to be prepared again (`last-swap.ts`). */
   | { readonly area: 'ACTIVITY'; readonly op: 'LIST' | 'REPEAT' }
+  | FundsAsk
   | { readonly area: 'PAGE'; readonly page: AccountPage };
 
 /** The tools of a model (`server/copilot-account-tools.ts`), by the names it calls them. */
 export const ACCOUNT_TOOL_NAMES = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page'] as const;
-export type AccountToolName = (typeof ACCOUNT_TOOL_NAMES)[number];
-export const isAccountTool = (name: unknown): name is AccountToolName => ACCOUNT_TOOL_NAMES.some(known => known === name);
+/** Adding funds with money: offered only where a provider of it is on (`CopilotAgentDeps.funds`), so it is no part of the list above. */
+export const FUNDS_TOOL_NAME = 'add_funds';
+export type AccountToolName = (typeof ACCOUNT_TOOL_NAMES)[number] | typeof FUNDS_TOOL_NAME;
+export const isAccountTool = (name: unknown): name is AccountToolName => name === FUNDS_TOOL_NAME || ACCOUNT_TOOL_NAMES.some(known => known === name);
 export const SETTING_OPS = ['TELEGRAM_STATUS', 'CONNECT_TELEGRAM', 'DISCONNECT_TELEGRAM', 'LANGUAGE', 'THEME'] as const;
 export const SETTING_VALUES = ['EN', 'PT', 'LIGHT', 'DARK'] as const;
 export const ACCOUNT_REF_MAX = 120, PLAN_NAME_MAX = 80, ADDRESS_MAX = 128;
@@ -111,6 +116,11 @@ export function readAccountCall(tool: AccountToolName, value: unknown): AccountC
       case 'manage_plans': return { ok: true, call: { area: 'PLANS', op: op(PLAN_OPS), ...named() } };
       case 'show_activity': return { ok: true, call: { area: 'ACTIVITY', op: among(raw, 'repeat', ['SWAP'] as const) ? 'REPEAT' : 'LIST' } };
       case 'open_page': return { ok: true, call: { area: 'PAGE', page: required(among(raw, 'page', ACCOUNT_PAGES), 'page', ACCOUNT_PAGES) } };
+      case 'add_funds': {
+        const amount = words(raw, 'amount', 20);
+        if (amount !== undefined && !FUNDS_AMOUNT.test(amount)) return wrong('amount', 'is the money they pay as plain digits, such as 1000 or 50.25, or left out');
+        return { ok: true, call: { area: 'FUNDS', op: op(FUNDS_DIRECTIONS), ...part('amount', amount), ...part('currency', among(raw, 'currency', FUNDS_CURRENCIES)), ...part('method', among(raw, 'method', FUNDS_METHODS)), ...part('asset', words(raw, 'asset', 20)), ...part('network', among(raw, 'network', FUNDS_NETWORKS)) } };
+      }
       case 'manage_settings': {
         const chosen = op(SETTING_OPS);
         if (chosen === 'LANGUAGE') return { ok: true, call: { area: 'PREFERENCES', op: chosen, value: required(among(raw, 'value', ['EN', 'PT'] as const), 'value', ['EN', 'PT']) } };
@@ -126,7 +136,7 @@ export function accountAskOf(value: unknown): AccountAsk | null {
   const { ref, area, op } = value, name = record(ref) && typeof ref.name === 'string' ? ref.name : undefined, marker = record(ref) && typeof ref.marker === 'number' ? ref.marker : undefined;
   const flat = { ...value, ref: marker === undefined ? name : marker ? `[#${marker}]` : SAVED_RECIPIENT_MARKER, place: record(ref) ? ref.place : undefined, which: record(ref) ? ref.which : undefined };
   const read = area === 'RECIPIENTS' ? readAccountCall('manage_recipients', flat) : area === 'WALLETS' ? readAccountCall('manage_wallets', flat) : area === 'PLANS' ? readAccountCall('manage_plans', flat) : area === 'ACTIVITY' ? readAccountCall('show_activity', op === 'REPEAT' ? { repeat: 'SWAP' } : {})
-    : area === 'PAGE' ? readAccountCall('open_page', flat) : area === 'NOTIFICATIONS' ? readAccountCall('manage_settings', { op: op === 'STATUS' ? 'TELEGRAM_STATUS' : op }) : area === 'PREFERENCES' && typeof value.value === 'string' ? readAccountCall('manage_settings', { op, value: value.value.toUpperCase() }) : null;
+    : area === 'PAGE' ? readAccountCall('open_page', flat) : area === 'FUNDS' ? readAccountCall(FUNDS_TOOL_NAME, flat) : area === 'NOTIFICATIONS' ? readAccountCall('manage_settings', { op: op === 'STATUS' ? 'TELEGRAM_STATUS' : op }) : area === 'PREFERENCES' && typeof value.value === 'string' ? readAccountCall('manage_settings', { op, value: value.value.toUpperCase() }) : null;
   return read?.ok && read.call.area === area && (!('op' in read.call) || read.call.op === op) ? read.call : null;
 }
 
@@ -155,6 +165,7 @@ export type AccountFacts = {
     readonly canvas: { readonly id: string; /** Null: nobody named it. */ readonly name: string | null; readonly steps: number; readonly settingUp: boolean; readonly incomplete: boolean; /** Null: the saved plans of its wallet were not read, so nobody may say either. */ readonly saved: boolean | null; readonly owner: PlanOwner | null };
     /** Why another plan cannot take the place of the one on the Canvas now (`openingRefusal`), or null. */ readonly opening: 'POSITION_WORKFLOW_EXECUTING' | 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' | null };
   /** Only when the last swap was asked for. */ readonly lastSwap?: LastSwap;
+  /** Whether money can be added here, and by whom. Absent: no provider is on. */ readonly funds?: 'OFFERED' | 'SIGNED_OUT';
   /** Tokens this conversation listed or studied, beside the ones in FloFi's own catalogs. */ readonly tokens?: readonly { readonly address: string; readonly symbol: string }[];
 };
 const UPPER = { evm: 'EVM', solana: 'SOLANA' } as const;
@@ -205,6 +216,7 @@ export type AccountCard =
   | { readonly kind: 'CONFIRM'; readonly write: AccountWrite }
   | AccountPickCard
   | { readonly kind: 'TELEGRAM'; readonly op: (typeof NOTIFICATION_OPS)[number] }
+  | FundsCard
   | { readonly kind: 'PAGE'; readonly page: AccountPage };
 /** A card in the conversation. `proposalId` names the act its button does, so a second press never does it twice. `key`: whose it is (`portfolioKeyOf`), so another account or wallet never sees it. */
 export type AccountCardRecord = { readonly proposalId: string; readonly key: string; readonly card: AccountCard };
@@ -561,6 +573,7 @@ export function resolveAccountAsk(asked: AccountAsk, facts: AccountFacts, langua
       : asked.value === facts.theme ? { kind: 'REFUSED', text: text.themeIs(asked.value, language), card: null, recall: ACCOUNT_RECALL.ALREADY } : { kind: 'DO', write: { op: 'THEME', value: asked.value } };
     case 'ACTIVITY': if (asked.op === 'REPEAT' && facts.plans.owner) return lastSwap(facts, language);
       return !facts.plans.owner ? confirm({ op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: null }, language) : show(text.activity(facts.plans.several ? short(facts.plans.owner.address) : null, language), { kind: 'LIST', area: 'ACTIVITY' });
+    case 'FUNDS': { const answer = answerFunds(asked, { state: facts.funds ?? 'OFF', words: facts.words, providers: RAMP_PROVIDERS }, language); return answer.card ? show(answer.text, answer.card, FUNDS_RECALL) : refuse(answer.text); }
     case 'PAGE': return show(text.page(asked.page, language), { kind: 'PAGE', page: asked.page }, ACCOUNT_RECALL.PAGE);
   }
 }
@@ -616,6 +629,7 @@ function cardIn(value: unknown): AccountCard | null {
   }
   if (kind === 'CONFIRM') { const write = writeIn(value.write); return write && { kind, write }; }
   if (kind === 'TELEGRAM') { const known = NOTIFICATION_OPS.find(item => item === op); return known ? { kind, op: known } : null; }
+  if (kind === 'FUNDS') return fundsCardOf(value, RAMP_PROVIDERS);
   if (kind === 'PAGE') { const known = ACCOUNT_PAGES.find(item => item === page); return known ? { kind, page: known } : null; }
   return null;
 }

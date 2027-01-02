@@ -13,6 +13,7 @@ import { SAVED_RECIPIENT_ECOSYSTEM_NAME } from '../domain/saved-recipients';
 import { useLocale } from '../i18n/locale';
 import { projectDashboardRun } from '../lib/dashboard/run-mapping';
 import type { DashboardRunView } from '../lib/dashboard/types';
+import { openAddFunds } from '../state/add-funds';
 import type { CopilotAccount } from '../state/copilot-account';
 import type { AccountOutcome } from '../state/copilot-account-actions';
 import { AccountTelegram } from './automations-workspace';
@@ -27,12 +28,14 @@ type Shared = { readonly account: CopilotAccount; readonly disabled: boolean; re
 const RUNS_SHOWN = 5;
 
 export function AccountCards({ records, account, disabled, onChange, onChoose, scope }: Shared & { readonly records: readonly AccountCardRecord[]; readonly onChange: AccountCardChanged; /** The account the page was loaded for: with another one signed in, Telegram is neither connected nor disconnected. */ readonly scope?: string | undefined }) {
+  const { t: tr } = useLocale();
   return <>{records.map(record => { const { card, proposalId } = record, close = () => onChange(proposalId, null);
     switch (card.kind) {
       case 'LIST': return <ListCard key={proposalId} card={card} account={account} disabled={disabled} onChoose={onChoose}/>;
       case 'CONFIRM': return <ConfirmCard key={proposalId} record={record} write={card.write} account={account} disabled={disabled} onChoose={onChoose} onChange={onChange} close={close}/>;
       case 'PICK': return <PickCard key={proposalId} card={card} disabled={disabled} onChoose={onChoose}/>;
       case 'TELEGRAM': return <TelegramCard key={proposalId} op={card.op} account={account} disabled={disabled} scope={scope}/>;
+      case 'FUNDS': return <div key={proposalId} className="copilot-options"><button type="button" className="chat-action" data-variant="primary" disabled={disabled} onClick={() => openAddFunds({ amount: card.amount, routeId: card.routeId })}>{tr('Add funds')}</button></div>;
       case 'PAGE': return <PageCard key={proposalId} page={card.page} account={account}/>;
     } })}</>;
 }

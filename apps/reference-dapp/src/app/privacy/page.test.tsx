@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { siteLanguage } from '../../components/site/site-language';
 import PrivacyPage, { generateMetadata as privacyMetadata } from './page';
 import { KEPT_DAYS } from '../../scheduled-payments/pg-store';
+import { RAMP_KEPT_DAYS } from '../../ramp/pg-store';
 import TermsPage, { generateMetadata as termsMetadata } from '../terms/page';
 
 vi.mock('../../components/site/site-language', () => ({ siteLanguage: vi.fn() }));
@@ -59,6 +60,15 @@ describe('Flight legal pages use the saved language and factual approved content
     expect(html).not.toContain('opened emails');
     expect(html).not.toContain('Invite codes and access links are stored only as hashes');
     expect(html).not.toContain('your session (30 days)');
+  });
+  // BUILD-FLOFI-UNIVERSAL-ONRAMP-001
+  it('says, where a deployment has it, who takes the payment of a purchase with money, what FloFi keeps of it and for how long', async () => {
+    for (const [language, texts] of [['EN', ['Buying crypto with money', 'FloFi never receives your documents, your bank details or your money', `erased ${RAMP_KEPT_DAYS} days after the last change of the purchase`]],
+      ['PT', ['Compra de cripto com dinheiro', 'A FloFi nunca recebe seus documentos, seus dados bancários nem seu dinheiro', `apagados ${RAMP_KEPT_DAYS} dias depois da última mudança da compra`]]] as const) {
+      vi.mocked(siteLanguage).mockResolvedValue(language); expect(renderToStaticMarkup(await PrivacyPage())).not.toContain('MoonPay');
+      // Also while it is turned off again: what was kept is still there.
+      vi.stubEnv('FLOFI_RAMP_PRIVY_MOONPAY', 'disabled'); const html = renderToStaticMarkup(await PrivacyPage()); for (const text of texts) expect(html).toContain(text); vi.unstubAllEnvs();
+    }
   });
   it('BUILD-FLOFI-MARKET-DATA-CONTINUITY-001 (P05): says that payments signed in advance are kept encrypted, and the plan until its deposits are back and for the period the code keeps', async () => {
     for (const [language, texts] of [['EN', ['Scheduled payments on Solana', 'keeps those signed payments encrypted until each one is due', `until its deposits are recovered and for ${KEPT_DAYS} days after that`]],

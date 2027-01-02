@@ -100,6 +100,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   show_portfolio_yield: tool('PORTFOLIO', OWN_CHAT, shown),
   show_activity: tool('ACCOUNT', OWN, shown),
   open_page: tool('ACCOUNT', WEB, { returns: 'SURFACE' }),
+  // BUILD-FLOFI-UNIVERSAL-ONRAMP-001: only where a provider is on. It shows a button that opens Add funds; the payment is confirmed there and made on the provider's own page.
+  add_funds: tool('ACCOUNT', OWN, { ...account, confirmation: 'CARD' }),
   manage_recipients: tool('ACCOUNT', OWN, { ...account, confirmation: 'BY_OPERATION' }),
   manage_wallets: tool('ACCOUNT', OWN, { ...account, confirmation: 'BY_OPERATION' }),
   manage_plans: tool('ACCOUNT', OWN, { ...account, confirmation: 'BY_OPERATION' }),

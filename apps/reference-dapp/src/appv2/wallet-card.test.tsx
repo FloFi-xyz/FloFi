@@ -7,7 +7,8 @@ import type { HeaderSettingsView } from '../components/header-settings';
 import type { TopBarWalletView } from '../components/top-bar';
 import { HookHarness } from '../test-utils/hook-harness';
 
-const f = vi.hoisted(() => ({ language: 'EN' as 'EN' | 'PT' }));
+const f = vi.hoisted(() => ({ language: 'EN' as 'EN' | 'PT', addFunds: false }));
+vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ addFunds: f.addFunds, accountPresence: { accounts: true, signedIn: true } }) }));
 vi.mock('react', async original => { const { hookMocks } = await import('../test-utils/hook-harness');
   return { ...await original<typeof import('react')>(), ...hookMocks, useLayoutEffect: hookMocks.useEffect, useId: () => 'id', useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }; });
 vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: ReactNode) => node }));
@@ -40,7 +41,7 @@ function opened(view: Partial<TopBarWalletView>, rail = false) {
   return { card: all.find(element => element.props['data-wallet-lifecycle']), title: trigger.props.title, items: elements(menu.props.children as ReactNode).filter(element => element.props.role === 'menuitem') };
 }
 beforeEach(() => {
-  f.language = 'EN';
+  f.language = 'EN'; f.addFunds = false;
   vi.stubGlobal('window', Object.assign(new EventTarget(), { innerHeight: 800 }));
   vi.stubGlobal('document', Object.assign(new EventTarget(), { body: {} }));
 });
@@ -71,6 +72,15 @@ describe('the V2 wallet card when only signing in again brings the wallet back',
       host.unmount();
     }
     host = new HookHarness();
+  });
+});
+
+describe('BUILD-FLOFI-UNIVERSAL-ONRAMP-001: adding funds from the wallet menu', () => {
+  it('is an item of the menu only where a provider is on, and opens the one dialog', async () => {
+    const { closeAddFunds, useAddFunds } = await import('../state/add-funds'), names = (items: readonly ReactNode[]) => items.map(textOf);
+    expect(names(opened({}).items)).not.toContain('Add funds'); host.unmount();
+    f.addFunds = true; const { items } = opened({}), item = items.find(entry => textOf(entry) === 'Add funds')!; (item.props.onClick as () => void)();
+    expect(useAddFunds()).toMatchObject({ open: true, item: null, prefill: { amount: null, routeId: null } }); closeAddFunds();
   });
 });
 

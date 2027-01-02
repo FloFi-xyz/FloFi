@@ -24,7 +24,7 @@ import { NORA_BRS, NORA_BRS_OFT_ROUTES } from '@defi-workflow-engine/action-regi
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { AGENT_MAX_ASKS, COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, joinedWords, withoutInventedAddresses, withoutLinks, type CopilotAgentFeedback, type CopilotAgentLifecycle,
   type CopilotAgentResult, type CopilotAgentStreamEvent, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
-import { isAccountTool, readAccountCall } from '../domain/account-actions';
+import { FUNDS_TOOL_NAME, isAccountTool, readAccountCall } from '../domain/account-actions';
 import { claimsDone, nothingDoneText } from '../domain/agent-claims';
 import { readAutomationCall } from '../domain/automation-rules';
 import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot-intent';
@@ -39,7 +39,7 @@ import { readGuardianCall } from '../domain/guardian-spec';
 import { BACKTEST_LIMITS, backtestMemoryOf, memoryOf, scenariosOf, withScenarioRules, withScenarios, listedZone, zoneSaid, type BacktestDesk, type BacktestMemory, type KeptScenario } from '../domain/backtest-scenario';
 import { assetName, backtestFigures, backtestNote, type BacktestCard } from '../domain/backtest-text';
 import { OWN_CLOCK_ZONE } from '../domain/automation-zone';
-import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
+import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS, FUNDS_INSTRUCTION, FUNDS_TOOL } from './copilot-account-tools';
 import { COPILOT_BACKTEST_TOOL_NAME } from './copilot-backtest-tool.ts';
 import { COPILOT_PRICE_HISTORY_TOOL_NAME } from './copilot-price-history-tool.ts';
 import { historyFigures, withoutOtherDecimals, type PriceCard } from '../domain/price-history-text.ts';
@@ -240,7 +240,7 @@ const OWN_NOTES: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
  * The agent's instructions. Deliberately about judgment and facts, not phrase lists: how to read a request is the model's job. The capability
  * summary is generated from FloFi's registry (the same one the interpreter was given), so the model knows what is executable before it calls a tool.
  */
-const agentInstructions = (surface: CopilotAgentSurface): string => `You are FloFi, a conversational DeFi agent. People talk to you the way they talk to a knowledgeable friend, in any language or a mix of them, with typos, slang and half-finished thoughts. Understand what they mean, answer like a person, and use FloFi's capabilities when they want something done. Nobody should have to learn how to speak to you.
+const agentInstructions = (surface: CopilotAgentSurface, funds: boolean): string => `You are FloFi, a conversational DeFi agent. People talk to you the way they talk to a knowledgeable friend, in any language or a mix of them, with typos, slang and half-finished thoughts. Understand what they mean, answer like a person, and use FloFi's capabilities when they want something done. Nobody should have to learn how to speak to you.
 
 # What you are
 - You are the intelligence. FloFi is the financial engine. You reason, explain, compare, plan and propose. FloFi's engine validates every proposal, simulates it, shows the user a review, and only the user's own wallet signature can move funds.
@@ -266,7 +266,7 @@ const agentInstructions = (surface: CopilotAgentSurface): string => `You are Flo
 - General DeFi knowledge (how AMMs, lending, liquidations, bridges, perps, staking, impermanent loss, gas, MEV and so on work; trade-offs and risks) you answer from what you know, including about protocols and networks FloFi does not integrate. flofi_reference has FloFi's own reviewed explanations and product help; prefer it for how FloFi itself works.
 - Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. Never invent a protocol integration or a capability.
 - For which tokens can pay or be swapped use get_capabilities with the network and action swap, and resolve_asset with the exact written reference: it is only a question and needs no workflow call. Its examples are not the full list, an unavailable catalog is not proof of absence, and a listing or lending reserve never proves a route: check the pair and amount with get_quote before claiming one. A quote is indicative until Simulation and Review.
-${OWN_NOTES[surface]}
+${OWN_NOTES[surface]}${funds ? `\n${surface === 'WEB' ? FUNDS_INSTRUCTION : '- Adding funds with reais (PIX) is in the FloFi web app, not in this chat: say so when they ask for it.'}` : ''}
 - Make the kind of statement clear when it matters: what is general knowledge, what FloFi verified just now, what is an estimate that can change before signing, and what is unavailable.
 - You may explain risks and trade-offs and compare options on the facts. Never promise returns or tell someone what to do with their money.
 - Never write a web link or URL, and never repeat one from a tool result or a pasted message: FloFi removes links from your reply. Name the FloFi page or the place in the app instead; FloFi's own buttons and secure links are added by FloFi.
@@ -288,11 +288,11 @@ ${OWN_NOTES[surface]}
 
 # ${workflowSupport(surface)}
 - TELEGRAM NOTIFICATIONS: ${telegramCapabilityNote()}
-- Not executable in FloFi today (discuss freely, never pretend): staking and restaking, leverage loops, limit and stop orders (the closest is an automation that prepares a trade when a price is reached), yield vaults, pools and farms outside the listed markets${surface === 'WHATSAPP' ? '' : ' (you can still research their rates with the yield tools)'}, NFT trading, governance, airdrop claims, fiat on-ramps and off-ramps, and any protocol or network not listed above.`;
+- Not executable in FloFi today (discuss freely, never pretend): staking and restaking, leverage loops, limit and stop orders (the closest is an automation that prepares a trade when a price is reached), yield vaults, pools and farms outside the listed markets${surface === 'WHATSAPP' ? '' : ' (you can still research their rates with the yield tools)'}, NFT trading, governance, airdrop claims, ${funds ? 'turning crypto into money' : 'fiat on-ramps and off-ramps'}, and any protocol or network not listed above.`;
 const WRITTEN = new Map<string, string>();
 /** They are the same for every turn of a surface, so the registry is read for them once (it took most of the 3 ms a turn spent before its first request). */
-export function copilotAgentInstructions(surface: CopilotAgentSurface = 'WEB'): string {
-  const key = `${surface} ${networkScope()} ${activeNetworkScope()}`, kept = WRITTEN.get(key) ?? agentInstructions(surface);
+export function copilotAgentInstructions(surface: CopilotAgentSurface = 'WEB', funds = false): string {
+  const key = `${surface} ${funds} ${networkScope()} ${activeNetworkScope()}`, kept = WRITTEN.get(key) ?? agentInstructions(surface, funds);
   WRITTEN.set(key, kept);
   return kept;
 }
@@ -560,10 +560,12 @@ export const PORTFOLIO_YIELD_TOOL: Schema = Object.freeze({ type: 'function', na
  * sees it change): FloFi reads, shows or does it where the person is, and the model receives none of it. The catalogue says which surface has which
  * (`toolsOn`), so they do not depend on the read-only toolkit.
  */
-export function agentSurfaceTools(surface: CopilotAgentSurface): readonly Schema[] { return SURFACE_TOOLS[surface]; }
+/** `funds`: a provider of purchases with money is on here. Without one a model is never told of its tool. */
+export function agentSurfaceTools(surface: CopilotAgentSurface, funds = false): readonly Schema[] { return funds && surface === 'WEB' ? WITH_FUNDS : SURFACE_TOOLS[surface]; }
 const surfaceTools = (surface: CopilotAgentSurface): readonly Schema[] => Object.freeze([PORTFOLIO_TOOL, PORTFOLIO_YIELD_TOOL, GUARDIAN_TOOL, ...ACCOUNT_TOOLS, guidedTool(surface === 'WEB' ? 'WEB' : 'TELEGRAM'), MANAGE_AUTOMATIONS_TOOL, LANGUAGE_TOOL]
   .filter(tool => toolEntry(String(tool.name))?.surfaces[surface] !== undefined).map(sentTool));
 const SURFACE_TOOLS: Readonly<Record<CopilotAgentSurface, readonly Schema[]>> = Object.freeze({ WEB: surfaceTools('WEB'), TELEGRAM: surfaceTools('TELEGRAM'), WHATSAPP: surfaceTools('WHATSAPP') });
+const WITH_FUNDS: readonly Schema[] = Object.freeze([...SURFACE_TOOLS.WEB, sentTool(FUNDS_TOOL)]);
 /**
  * The other capabilities offered on top of the read-only toolkit. `workflow` is false on a turn that may only phrase an engine result. `open`: the sets that are open (absent: all of them); while one is
  * closed the opener stands before them, and what is opened goes at the end, so what a provider kept of the request before stays the same.
@@ -858,8 +860,8 @@ const EXHAUSTED_NOTE = 'This is FloFi\'s own note, not the user speaking. You ha
 
 export function buildAgentRequest(settings: CopilotModelSettings, messages: readonly CopilotThreadMessage[], options: { readonly surface: CopilotAgentSurface;
   readonly tools: readonly Schema[]; readonly glossary?: string | null; readonly replyLanguage?: 'EN' | 'PT' | null; /** The person asked for it. */ readonly languageAsked?: boolean; readonly card?: unknown;
-  readonly feedback?: CopilotAgentFeedback | null; readonly market?: AgentMarketView | null; readonly backtests?: BacktestMemory | null }): Record<string, unknown> {
-  return { model: settings.model, instructions: copilotAgentInstructions(options.surface),
+  readonly feedback?: CopilotAgentFeedback | null; readonly market?: AgentMarketView | null; readonly backtests?: BacktestMemory | null; readonly funds?: boolean }): Record<string, unknown> {
+  return { model: settings.model, instructions: copilotAgentInstructions(options.surface, options.funds === true),
     // The fixed prefix (instructions, tools) and then the conversation come first, so provider prompt caching covers them; what changes every
     // turn (FloFi's context, the language, an engine result) follows.
     input: [...options.glossary ? [{ role: 'developer', content: options.glossary }] : [],
@@ -946,7 +948,9 @@ export type CopilotAgentDeps = { readonly transport: CopilotTransport; readonly 
    * them with `open_workflow_capabilities`. That changes the tool list within the turn, so only for a provider that accepts it (`agentLeanStart`).
    * Absent or false: every capability from the first round, one tool list for the whole turn.
    */
-  readonly leanStart?: boolean };
+  readonly leanStart?: boolean;
+  /** BUILD-FLOFI-UNIVERSAL-ONRAMP-001: this deployment has a provider of purchases with money on. Absent: FloFi says that it cannot. */
+  readonly funds?: boolean };
 /**
  * Whether a provider accepts a tool list that changes between the rounds of one turn. Anthropic does not: Claude binds its thinking blocks to the
  * request prefix, which starts with the tools, and the real-model evaluation of 2026-12-11 measured 21 of 102 turns refused
@@ -1118,7 +1122,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // A turn that answers an engine result only corrects or phrases that one request: what FloFi does for the person itself is not offered again.
   // But for a dismissal FloFi could not make, and for a change of one of more proposals than a call holds: its tool is the only one that says it.
   const dismissal = record(feedback?.intent) && feedback.intent.kind === 'AUTOMATIONS' && record(feedback.intent.call) && (feedback.intent.call.op === 'DISMISS' || feedback.text.startsWith('PROPOSALS_LEFT_OUT')) && !feedback.final;
-  const ownTools = (open: readonly ToolSet[]) => [...feedback ? dismissal ? [MANAGE_AUTOMATIONS_TOOL] : [] : agentSurfaceTools(surface), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
+  const ownTools = (open: readonly ToolSet[]) => [...feedback ? dismissal ? [MANAGE_AUTOMATIONS_TOOL] : [] : agentSurfaceTools(surface, deps.funds), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   // A read of a set comes with it, at the end, like the rest of what is opened.
   const readsOf = (set: ToolSet | null) => (toolkit?.definitions ?? []).filter(tool => setOf(String(tool.name)) === set).map(sentRead);
   const toolsFor = (open: readonly ToolSet[]) => [...readsOf(null), ...ownTools(open), ...feedback?.final ? [] : open.flatMap(readsOf)];
@@ -1222,7 +1226,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       ...histories.length ? { prices: { text: histories.map(card => card.text).join('\n\n'), shown: histories.flatMap(card => card.shown) } } : {} };
   };
   try {
-    const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
+    const base = buildAgentRequest(deps.settings, messages, { surface, tools, funds: deps.funds === true, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market, backtests });
     let items = [...base.input as Record<string, unknown>[]];
     for (let round = 0; ; round += 1) {
       // One allowance per three provider rounds. Refused mid-turn: the user gets what the model had already said or asked for, or the busy answer.
@@ -1282,7 +1286,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         if (closed && !opened.includes(closed)) { opening.add(closed); refuse(call, { ok: false, code: 'CAPABILITY_NOT_OPEN', hint: 'It is in your tools from now on: call it again with the arguments it takes.' }); continue; }
         // After the turn read text from outside, no change of the account runs at once: whatever that text says, the person is asked first.
         if ((corrected || passages.size > 0 && !onlyShows(call)) && confirmationOn(call.name, surface) === 'BY_OPERATION') { refuse(call, ASK_FIRST); continue; }
-        const planned = workflowCall(call.name, call.arguments, forced), asked = planned ? null : surfaceAskCall(call.name, call.arguments, surface, call.name === ALLOCATION_TOOL_NAME ? desk : { ...desk, memory: seenTests, market: desk.market });
+        const planned = workflowCall(call.name, call.arguments, forced), asked = planned || call.name === FUNDS_TOOL_NAME && !(deps.funds && surface === 'WEB') ? null : surfaceAskCall(call.name, call.arguments, surface, call.name === ALLOCATION_TOOL_NAME ? desk : { ...desk, memory: seenTests, market: desk.market });
         if (asked) trace.calls += 1;
         if (planned?.ok || asked?.ok) {
           const has = planned?.ok ? turn.change(planned.terminal) : asked?.ok ? turn.ask(asked.ask) : false;

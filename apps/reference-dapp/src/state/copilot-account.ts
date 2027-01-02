@@ -53,6 +53,7 @@ export type CopilotAccount = {
 /** What each kind of ask reads, and nothing it does not need. */
 export type AccountReaders = { recipients(): Promise<SavedRecipientsState>; wallets(bitcoin: boolean): Promise<AccountFacts['wallets']>; plans(): Promise<PlanShell>; bound(owner: PlanOwner): Promise<AccountFacts['plans']['bound']>; several(): boolean;
   /** The last swap of a wallet, read from its activity. */ lastSwap(owner: PlanOwner): Promise<LastSwap>;
+  /** Whether money can be added here. Absent: no provider is on. */ funds?(): AccountFacts['funds'];
   readonly language: Language; theme(): 'light' | 'dark' };
 const NO_CONTACTS: SavedRecipientsState = { status: 'IDLE', recipients: [], code: null };
 const NO_CANVAS: AccountFacts['plans']['canvas'] = { id: '', name: null, steps: 0, settingUp: false, incomplete: false, saved: false, owner: null };
@@ -70,7 +71,8 @@ export async function accountFacts(ask: AccountAsk, { words, masks, tokens }: Pi
   }
   const swapped = area === 'ACTIVITY' && ask.op === 'REPEAT' && owner ? await readers.lastSwap(owner) : null;
   const { status, recipients = [] } = contacts ?? {};
-  return { words, masks, ...swapped ? { lastSwap: swapped } : {}, ...tokens ? { tokens } : {}, ...last ? { last } : {}, language: readers.language, theme: readers.theme(),
+  const funds = area === 'FUNDS' ? readers.funds?.() : undefined;
+  return { words, masks, ...funds ? { funds } : {}, ...swapped ? { lastSwap: swapped } : {}, ...tokens ? { tokens } : {}, ...last ? { last } : {}, language: readers.language, theme: readers.theme(),
     recipients: { state: status === 'READY' || status === 'SIGNED_OUT' || status === 'UNAVAILABLE' ? status : 'UNREAD', list: status === 'READY' ? recipients : [] },
     wallets: wallets ?? { list: [], managed: false, unread: false },
     plans: { state: !owner ? 'NO_WALLET' : shell?.error === 'WALLET_SESSION_REQUIRED' ? 'VERIFY' : shell?.items ? 'READY' : 'UNREAD', owner, several: readers.several(), bound, canvas, opening: shell?.opening ?? null,
@@ -107,8 +109,8 @@ export function shownIn(area: Area, decided: AccountResolution, facts: AccountFa
   return { ...it, listed: { ...listed, [area]: { ids: only ?? all, whole: !only } } };
 }
 /** Called by the workspace shell, which hands it to the chat with the rest of what the chat may do (`ConversationBridge.account`). */
-export function useCopilotAccount({ scope: verified, conversation = '', shell }: { /** The opaque account the server verified for this page (`conversationScope`); null: none. */ readonly scope: string | null;
-  /** Which conversation is on screen: "the last one" and "the second" are of what was said in it, never of another. */ readonly conversation?: string; readonly shell: AccountShell }): CopilotAccount {
+export function useCopilotAccount({ scope: verified, conversation = '', shell, addFunds = false }: { /** The opaque account the server verified for this page (`conversationScope`); null: none. */ readonly scope: string | null;
+  /** Which conversation is on screen: "the last one" and "the second" are of what was said in it, never of another. */ readonly conversation?: string; readonly shell: AccountShell; /** A provider of purchases with money is on in this deployment. */ readonly addFunds?: boolean | undefined }): CopilotAccount {
   // Once known it is the page's, as for its conversations: a render that could not verify the session never makes it somebody else's.
   const known = useRef(verified);
   if (verified !== null) known.current = verified;
@@ -117,8 +119,8 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   const [held, setHeld] = useState<{ readonly scope: string | null; readonly account: AccountState | null; readonly bitcoin: string | null; readonly bitcoinUnread?: boolean }>({ scope, account: null, bitcoin: null });
   const contacts = useRef<SavedRecipientsState | null>(null), heldNow = useRef(held), here = `${scope ?? ''}|${conversation}`, last = useRef<{ readonly of: string; readonly value: Last; /** The message each area was last asked about in. */ readonly said: { readonly [A in Area]?: string | undefined } }>({ of: here, value: {}, said: {} });
   const hold = (next: typeof held) => { heldNow.current = next; setHeld(next); };
-  const latest = useRef({ evm, solana, shell, scope, here, language, privy, workflow });
-  latest.current = { evm, solana, shell, scope, here, language, privy, workflow };
+  const latest = useRef({ evm, solana, shell, scope, here, language, privy, workflow, addFunds });
+  latest.current = { evm, solana, shell, scope, here, language, privy, workflow, addFunds };
   const inventory = (state: AccountState | null) => {
     const { evm: first, solana: { session } } = latest.current;
     const active: ActiveWallet[] = [...first.account ? [{ ecosystem: 'evm' as const, address: first.account, providerKey: first.provider?.key ?? 'injected', providerName: first.provider?.name ?? BROWSER_WALLET, network: evmNetworkRef(first.chainId) }] : [],
@@ -183,7 +185,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
     });
     /** `over`: told when an answer says that the browser is signed in to another account. */
     const readersFor = (mine: string | null, over: () => void): AccountReaders => ({ recipients: async () => { const read = await loadSavedRecipients({ ifStale: true, scope: mine }); if (read.code === 'ACCOUNT_SESSION_CHANGED') over(); return read; }, bound: owner => boundPlans(owner), language: latest.current.language, theme: readTheme,
-      several: () => Boolean(latest.current.evm.account && latest.current.solana.session),
+      several: () => Boolean(latest.current.evm.account && latest.current.solana.session), funds: () => !latest.current.addFunds ? undefined : mine ? 'OFFERED' : 'SIGNED_OUT',
       lastSwap: owner => readLastSwap(owner.address, { snapshot: (address, cursor) => dashboardSnapshot(address, cursor, AbortSignal.timeout(ACTIVITY_WAIT_MS)), detail: (address, runId) => dashboardRunDetail(address, runId, AbortSignal.timeout(ACTIVITY_WAIT_MS)), workflowSwap: address => lastWorkflowSwap(address, AbortSignal.timeout(ACTIVITY_WAIT_MS)) }),
       wallets: async withBitcoin => {
         await until(() => !latest.current.evm.restoring && !latest.current.solana.restoring);

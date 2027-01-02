@@ -31,6 +31,7 @@ import { portugueseWallets } from './pt-wallets';
 import { portugueseAutomationComplete } from './pt-automation-complete';
 import { portugueseAutomaticMode } from './pt-automatic-mode';
 import { portugueseScheduledPayments } from './pt-scheduled-payments';
+import { portugueseAddFunds } from './pt-add-funds';
 import { portugueseAutomations } from './pt-automations';
 import { portugueseAutomationConditions } from './pt-automation-conditions';
 import { portugueseConditionEditor } from './pt-condition-editor';
@@ -122,6 +123,7 @@ import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 export const portuguese: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-AUTOMATION-SOLANA-003: scheduled Solana payments. First, so that a sentence another page already says keeps its words.
   ...portugueseScheduledPayments,
+  ...portugueseAddFunds,
   // CG-004: Market Intelligence in the chat (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseMarketIntelligenceChat,
   ...portugueseMarketExecution,

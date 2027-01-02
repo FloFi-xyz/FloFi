@@ -39,6 +39,7 @@ and focus states. Ignore historical boards, screenshots and rollback snapshots.
 | What a plan is held to | The terms its owner agreed to, kept with the run, and the question when a step becomes worse. Start at `src/domain/authorization-terms.ts` and `src/workflow-runs/run-authorization.ts`: [build record](../builds/BUILD-FLOFI-UFA-006.md) |
 | Target allocations | A portfolio against the owner's percentages: compared, tested on past prices, rebalanced with swaps and watched. Start at `src/domain/portfolio-allocation.ts` and `src/server/copilot-allocation-tool.ts`: [build record](../builds/BUILD-FLOFI-STRATEGY-INTELLIGENCE-002.md) |
 | Position Guardians | Loans, pools, stablecoins, yields, idle balances and fees watched one by one, and prepared workflows: [POSITION-GUARDIAN.md](POSITION-GUARDIAN.md) |
+| Buying crypto with money | Add funds with PIX through a provider, followed until the transfer is on the network. Off by default. Start at `src/ramp/providers.ts` and `src/ramp/service.ts`: [RAMP.md](../deploy/RAMP.md) |
 | Delivery | [CircleCI](CI.md) certifies PR heads and actual main commits independently. GitHub Actions syncs certified main to staging. Deployment, staging sync and the [V2 rollback](../deploy/RELEASE-V2-OFFICIAL.md) are separate from implementation authority. |
 
 ## Ownership and review
