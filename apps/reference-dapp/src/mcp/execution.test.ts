@@ -15,6 +15,7 @@ import { previewPlan } from './simulation.ts';
 import { PENDING_AGENT_CAPABILITIES } from '../domain/agent-rollout';
 import type { McpRuntime } from './runtime.ts';
 import type { ExecutionStorage } from '@defi-workflow-engine/reference-executor';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const compose = (spec: unknown): Composition => { const c = composeStrategy(spec); if (!c.ok) throw new Error(c.code); return c; };
 const example = (id: string) => STRATEGY_EXAMPLES.find(e => e.id === id)!.strategy;
@@ -31,7 +32,7 @@ describe('BUILD-MCP-002 handoff policy', () => {
   it('public deployments offer all registered mainnets without a network whitelist and never permit test funds', () => {
     const policy = readHandoffPolicy({ VERCEL: '1', FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS', FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base' });
     expect(policy).toMatchObject({ ok: true, testFunds: false });
-    expect(policy.ok && policy.mainnetNetworks).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood']);
+    expect(policy.ok && policy.mainnetNetworks).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana', 'robinhood', ...whereAvalanche('avalanche')]);
     expect(readHandoffPolicy({ FLOFI_NETWORK_SCOPE: undefined })).toEqual(policy);
   });
   it('defaults to test funds on and every mainnet off', () => {

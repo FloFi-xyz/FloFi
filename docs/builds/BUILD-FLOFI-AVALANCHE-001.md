@@ -92,8 +92,8 @@ Left as it is, because it belongs to every network: a deposit that is no collate
 - **CI runs the default build.** The new suites register the network for themselves. The app's existing unit suites were also run once, locally, with it registered: 20,378 passed and 112 failed. Three groups were defects and were fixed: batch payments offered the network, chat examples
   carried an import they may not, and the FloFi Wallet pages loaded the registry. The rest compare a list, a count or a generated document with the default build's. They are to be updated when the network becomes part of it: among them `openapi.json` and the capability matrices.
 - **Run locally on the default build:** 22,934 unit tests, after the last fix of two that had failed, 78 PostgreSQL tests of what holds money back, and the browser tests of the public pages. The schema export, forks and the other browser and database suites are CircleCI's.
-- **No logo.** AVAX and the network show a monogram until a reviewed mark is added.
-- **The chat's tools grow by about 160 characters** when it is on, over the ceiling a test sets for the default build. That ceiling has to be raised with the activation.
+- **No logo** at the time. BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 added the mark.
+- **The chat's tools grow by about 160 characters** when it is on, over the ceiling a test sets for the default build. BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 measured 340 in the instructions, set the ceiling for a build that has the network, and made the whole unit suite pass with it on.
 - **A tip of zero.** The nodes suggested 150 wei. If one answers 0, a swap or a send is refused, as on Ethereum.
 - **Uniswap positions on Avalanche are not read.** Asked about them, FloFi says so.
 - The Alchemy subdomain for history (`avax-mainnet`) was not checked with a key. Without it, tokens outside the catalog and history say they are not read.

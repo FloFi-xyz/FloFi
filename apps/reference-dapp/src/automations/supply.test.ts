@@ -18,6 +18,7 @@ import { routeStrategyLabel } from './labels.ts';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
 import { CLOSED_RESERVE, reserveReader, SUPPLY_NETWORKS, supplyOf, supplyReserve, supplyReserves, supplyStrategy, type ReserveState, type SupplyAction } from './supply.ts';
 import type { RuleView } from './views.ts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const OWNER = '0x' + 'a1'.repeat(20), NOW = Date.parse('2026-10-08T10:00:00Z');
 const ACTION: SupplyAction = { kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount: '100' }, SPEC = supplyStrategy(ACTION, OWNER);
@@ -26,7 +27,7 @@ const INPUT = { version: 1, kind: 'SCHEDULED_DCA', name: 'Friday deposit', sched
 
 describe('what can be repeated', () => {
   it('is the registry\'s own mainnet markets and reserves, each by its exact label, and only one a proposal can record', () => {
-    expect([...SUPPLY_NETWORKS].sort()).toEqual(['arbitrum-one', 'base', 'ethereum']); expect(SUPPLY_NETWORKS).toHaveLength(AAVE_V3_MARKETS.length);
+    expect([...SUPPLY_NETWORKS].sort()).toEqual(['arbitrum-one', 'base', 'ethereum']); expect(SUPPLY_NETWORKS).toHaveLength(AAVE_V3_MARKETS.length - whereAvalanche('avalanche').length /* nothing is scheduled there */);
     for (const network of SUPPLY_NETWORKS) { const market = AAVE_V3_MARKETS.find(item => item.chain === networkIdentity(network)!.chain)!, offered = supplyReserves(network);
       expect(offered.length).toBeGreaterThan(5); for (const reserve of offered) { expect(market.reserves).toContain(reserve); expect(recordableSpend(reserve.symbol)).toBe(true); expect(composeStrategy(supplyStrategy({ ...ACTION, network, asset: reserve.symbol, amount: '1' }, OWNER)).ok, `${network} ${reserve.symbol}`).toBe(true); } }
     // A label with a digit or a point cannot be recorded by the store as it is (migration 0010): it is not offered instead of failing at every slot.

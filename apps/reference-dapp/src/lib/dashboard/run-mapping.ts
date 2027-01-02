@@ -293,7 +293,10 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): a request stopped because its Review expired before the wallet was asked is never
   // presented as declined by the owner; "declined" stays for real wallet declines.
   else if (status === 'Transaction not submitted') attention.push(progress?.steps.some(step => step.operations.some(op => op.state === 'not-submitted' && !op.hash
-    && /_REVIEW_EXPIRED$/.test(op.reason ?? ''))) ? 'The Review expired before the wallet request' : progress ? 'Wallet confirmation was declined' : notSubmittedChip);
+    && /_REVIEW_EXPIRED$/.test(op.reason ?? ''))) ? 'The Review expired before the wallet request'
+    // KAN-158: signed and not sent by FloFi, or never asked: the owner declined nothing.
+    : progress?.steps.some(step => step.operations.some(op => op.state === 'not-submitted' && !op.hash && !/_(?:REJECTED|WALLET_REQUEST_REFUSED)$/.test(op.reason ?? '') && progress.evidence?.operations[op.id]?.failure !== 'declined')) ? 'The request was not submitted'
+    : progress ? 'Wallet confirmation was declined' : notSubmittedChip);
   else if (status === 'Needs attention') attention.push(message);
   // P01: the network's own finality is waited for and read by itself: nothing is asked of the person, so nothing is marked for them.
   // A check the worker gave up on is flagged on the run (`attentionRequired`), and that is never hidden.

@@ -76,3 +76,12 @@ it('BUILD-FLOFI-WORKFLOW-FAST-CONTINUATION-001: a bridge that delivered and stil
   expect(workflowProgressView({ sequence: settling, live: null })).toMatchObject({ completed: 0, total: 2, finished: false, steps: [{ phase: 'DELIVERED_SETTLING', text: { key: 'Delivered · awaiting final confirmation' } }, {}] });
   expect(shown([done]).steps[0]!.state).toBe('COMPLETED');
 });
+it('KAN-158: a step whose producer delivered less than it was asked to spend says so; one that got enough, and one that asked for a share, do not', () => {
+  const done = (received: string) => ({ nodeId: producer!.nodeId, node: '', received, runKey: 'run' }), funding = (received: string, steps = sequence.steps) => presentSequence(WORKFLOW, context, { ...view(null), steps, completed: [done(received)] }).steps[1]!.funding;
+  expect(funding('3000000000000000')).toEqual({ from: 1, cap: '0.004 WETH', bound: '0.003 WETH', reduced: true });
+  expect(funding('4000000000000000')).toEqual({ from: 1, cap: '0.004 WETH', bound: '0.004 WETH' });
+  // Another step already took part of the same delivery: only what is left is said, and spent.
+  const taken = { ...done('5000000000000000'), allocations: [{ fundedBy: 0, input: funded!.input!, used: '3000000000000000' }] };
+  expect(presentSequence(WORKFLOW, context, { ...view(null), completed: [taken] }).steps[1]!.funding).toEqual({ from: 1, cap: '0.004 WETH', bound: '0.002 WETH', reduced: true });
+  expect(funding('3000000000000000', sequence.steps.map((step, i) => i ? { ...step, share: 5_000 } : step))).not.toHaveProperty('reduced');
+});

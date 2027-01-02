@@ -2,7 +2,8 @@
 'use client';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
-import { REVIEW_COST_AND_RISK_DETAILS } from '../domain/simulation-presentation';
+import { FUNDING_REDUCED } from '../domain/sequence-presentation';
+import { CHARGED_FEE_LABEL, REVIEW_COST_AND_RISK_DETAILS } from '../domain/simulation-presentation';
 import { useEffect, useId } from 'react';
 import { translate, useLocale } from '../i18n/locale';
 import { sumByAsset, type ConversationLanguage, type ConversationReview } from '../domain/conversation-lifecycle';
@@ -93,7 +94,8 @@ export const MATERIAL_STEP_DETAILS: readonly string[] = ['Health factor after', 
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perpetual position's terms and protocol fees (the owner authorizes exactly these bounds).
   ...JUPITER_PERPS_MATERIAL_DETAILS,
   // V2 UX cleanup 001: what leaves the wallet, a spend ceiling and the risk after the step ('Health factor after' is already listed above).
-  ...REVIEW_COST_AND_RISK_DETAILS.filter(label => label !== 'Health factor after'), 'Maximum inputs'];
+  // FloFi's fee is the card's own line (`flofiFee`), once for the whole Review.
+  ...REVIEW_COST_AND_RISK_DETAILS.filter(label => label !== 'Health factor after' && label !== CHARGED_FEE_LABEL), 'Maximum inputs'];
 const materialDetail = (line: { readonly label: string }) => MATERIAL_STEP_DETAILS.includes(line.label);
 /**
  * A step of the compact Review. `destinationOwned` (optional, review round 2): the step's producer says whether the destination is one of the
@@ -173,7 +175,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       {heading(step, step.network, step.state === 'CURRENT' ? simulated?.provider : integrationOf(step.provider) ? step.provider : null)}
       {step.state === 'SETTLING' ? <span className="conversation-review-state">{t(EXECUTION_PHASE_LABEL.DELIVERED_SETTLING)}</span> : step.state === 'COMPLETED' ? <span className="conversation-review-state">{step.delivered ? t('Completed · {0} received', shortAmount(step.delivered, 'down')) : t('Completed')}</span>
         : step.state === 'NEXT' ? <span className="conversation-review-state">{step.amount ? `${t(step.amount)} · ` : ''}{t('Reviewed after step {0}', step.number - 1)}</span> : null}
-      {step.funding && <span className="conversation-review-funding">{step.funding.bound ? t('Uses {1} from step {0}', step.funding.from, step.funding.bound)
+      {step.funding && <span className="conversation-review-funding">{step.funding.bound ? step.funding.reduced ? t(FUNDING_REDUCED, step.funding.from, step.funding.bound, step.funding.cap) : t('Uses {1} from step {0}', step.funding.from, step.funding.bound)
         : t('Uses up to {1} from step {0}', step.funding.from, step.funding.cap)}</span>}
       {step.state === 'CURRENT' && simulated && compact(simulated)}
     </li>)}</ol>

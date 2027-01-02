@@ -66,8 +66,8 @@ export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
   network({ key: 'robinhood-testnet', chain: ROBINHOOD_CHAIN_TESTNET.chain, name: 'Robinhood Chain Testnet', aliases: ['Robinhood Testnet', 'Robinhood Chain Testnet (46630)'],
     environment: 'TESTNET', mark: '/brand/robinhood-avatar.jpg', catalog: false, copilot: 'ROBINHOOD_TESTNET', family: 'robinhood',
     mention: /\brobinhood[\s-]*(?:chain[\s-]*)?testnet\b/i, chatName: /Robinhood(?: Chain)? Testnet/ }),
-  // BUILD-FLOFI-AVALANCHE-001: no mark is recorded, so it shows the monogram. AVAX alone is the coin, never the network, and Fuji (its test network) is not this one.
-  ...(AVALANCHE_PROFILED ? [evmMainnet('avalanche', { mark: null, copilot: 'AVALANCHE', family: 'avalanche', mention: /\bavalanche\b(?![\s-]*fuji)/i, chatName: /Avalanche(?: C-Chain)?(?![\s-]*Fuji)/ })] : []),
+  // BUILD-FLOFI-AVALANCHE-001: AVAX alone is the coin, never the network, and Fuji (its test network) is not this one.
+  ...(AVALANCHE_PROFILED ? [evmMainnet('avalanche', { mark: '/brand/crypto/avalanche.png', copilot: 'AVALANCHE', family: 'avalanche', mention: /\bavalanche\b(?![\s-]*fuji)/i, chatName: /Avalanche(?: C-Chain)?(?![\s-]*Fuji)/ })] : []),
 ]);
 /** Additional networks with presentation identities outside the catalog authoring grammar. */
 const NAMED_ONLY: readonly NetworkIdentity[] = Object.freeze([

@@ -43,7 +43,7 @@ describe('the simulation facts are bound to the current revision', () => {
   });
 });
 
-describe('FloFi\'s fee is the platform fee policy\'s own basis (0.80%, never charged at this time)', () => {
+describe('FloFi\'s fee is the platform fee policy\'s own basis (0.80%; only a Review says that it is charged)', () => {
   const fee = (sentences: readonly string[]) => { const workflow = buildWorkflow(sentences); return platformFeeFacts(workflow, contextFor(workflow)); };
   it('charges the principal the owner introduces, once per asset, and nothing on a borrow', () => {
     expect(fee([FIXTURE.mainnetBridge])).toEqual({ rate: '0.80%', status: 'FEEABLE', amounts: ['0.08 USDC'], recorded: null });
@@ -79,9 +79,9 @@ describe('read-only answers state only the current revision\'s facts', () => {
       text: 'A simulação atual vale por mais cerca de 2 min. Etapa 1 (Trocar 100 USDC): cerca de 0,025 WETH, no mínimo 0,024875 WETH.' });
     expect(answer('How much will I get?', current, 'EN').text).toBe('Step 1 (Swap 100 USDC): about 0.025 WETH, at least 0.024875 WETH.');
   });
-  it('costs list the verified lines, what the simulation does not provide, and FloFi\'s fee as not charged', () => {
+  it('costs list the verified lines, what the simulation does not provide, and FloFi\'s fee as not charged in this Review', () => {
     const costs = answer('Quanto custa?', current);
-    expect(costs.text).toBe('A simulação atual não lista custos. Taxa da FloFi: 0,80% (0,8 USDC), não cobrada no momento.');
+    expect(costs.text).toBe('A simulação atual não lista custos. Taxa da FloFi: 0,80%, não cobrada nesta revisão.');
     expect(costs.notes).toEqual(['A simulação não informa: custo de rede.']);
   });
   it('an expired, changed or missing simulation is never presented as current: FloFi says so and offers to simulate', () => {
@@ -91,7 +91,7 @@ describe('read-only answers state only the current revision\'s facts', () => {
     const none = { ...current, status: 'NONE' as const, steps: [], costs: [], missing: [], expiresAt: null };
     expect(answer('Is the simulation still valid?', none, 'EN')).toMatchObject({ text: 'There is no simulation of this workflow yet. Do you want to simulate it now?', offerSimulation: true });
     expect(answer('Quanto custa?', { ...none, status: 'CHANGED' }).text).toBe(
-      'O fluxo mudou depois da última simulação, então os números dela não valem mais. Quer simular de novo? Taxa da FloFi: 0,80% (0,8 USDC), não cobrada no momento.');
+      'O fluxo mudou depois da última simulação, então os números dela não valem mais. Quer simular de novo? Taxa da FloFi: 0,80% (0,8 USDC). Quando é cobrada, a revisão mostra antes de você assinar.');
   });
   it('is it worth it: the value against the verified same-asset costs, as a share, without a price and without blocking', () => {
     const bridge: AssistantSimulation = { ...current, steps: [{ number: 1, kind: 'BRIDGE', action: 'Bridge', input: '0.1 USDC', output: '0.095897 USDC', outputLabel: 'Quoted destination output',

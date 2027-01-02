@@ -8,7 +8,7 @@ import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
 import { composerSummary, stepRoute, type StepRoutes } from './composer-presentation';
-import type { SequenceStep } from './workflow-sequence';
+import { boundAmount, type SequenceStep } from './workflow-sequence';
 import type { SequenceView } from '../state/workflow-store';
 import { translate } from '../i18n/locale';
 import { EXECUTION_PHASE_LABEL } from './execution-phase';
@@ -21,7 +21,8 @@ export type SequenceStepPresentation = {
   /** COMPLETED: executed and reconciled; SETTLING: a bridge that delivered while it still reconciles; CURRENT: the step simulated, reviewed and signed now; NEXT: simulated after the steps before it. */
   readonly state: 'COMPLETED' | 'SETTLING' | 'CURRENT' | 'NEXT';
   /** A funded step: the producing step's number, the authored cap, and (once known) the amount it spends. */
-  readonly funding: { readonly from: number; readonly cap: string; readonly bound: string | null } | null;
+  readonly funding: { readonly from: number; readonly cap: string; readonly bound: string | null;
+    /** KAN-158: what that step delivered, less what earlier steps took of it, is less than this one was asked to spend, so it spends that. Absent for a share of the delivery, whose amount was never fixed. */ readonly reduced?: true } | null;
   /** What a completed step's reconciled record proves it delivered, when FloFi can read it. */ readonly delivered: string | null;
 };
 export type SequencePresentation = { readonly total: number; readonly current: number; readonly finished: boolean; readonly steps: readonly SequenceStepPresentation[] };
@@ -48,17 +49,20 @@ export function presentSequence(workflow: Workflow, context: ReviewContext, sequ
     const summary = card(workflow, context, step.nodeId, routes), done = sequence.completed[index];
     const state = done ? done.settling ? 'SETTLING' : 'COMPLETED' : index === sequence.cursor ? 'CURRENT' : 'NEXT';
     const producer = step.fundedBy === null ? null : sequence.steps[step.fundedBy]!, producerDone = step.fundedBy === null ? undefined : sequence.completed[step.fundedBy];
-    const bound = producerDone?.received && step.input ? BigInt(producerDone.received) < BigInt(step.input.amount) ? producerDone.received : step.input.amount : null;
+    // What is left of that delivery for this step: steps before it may have taken part of it.
+    const bound = producerDone?.received && step.input ? boundAmount(step, sequence.completed.slice(0, index)) : null;
     // The delivered asset's symbol is the card's own output label (the text after its arrow, e.g. "USDC → WETH"), never guessed.
     const outputSymbol = /→\s*([^\s·]+)\s*$/.exec(summary?.detail ?? '')?.[1] ?? '';
     const output = done?.received && step.output ? `${formatAssetAmount(done.received, step.output.decimals)}${outputSymbol ? ` ${outputSymbol}` : ''}` : null;
     return { number: index + 1, action: summary?.action ?? 'Action', amount: summary?.amount ?? null, detail: summary?.detail ?? null, network: summary?.network ?? step.chainId,
       provider: summary?.provider ?? null, state, delivered: output, funding: producer && step.input ? { from: producer.index + 1, cap: summary?.amount ?? formatted(step.input.amount, step, null),
-        bound: bound ? formatted(bound, step, summary?.amount ?? null) : null } : null };
+        bound: bound ? formatted(bound, step, summary?.amount ?? null) : null, ...bound && !step.share && step.input && BigInt(bound) < BigInt(step.input.amount) ? { reduced: true as const } : {} } : null };
   });
   return { total: steps.length, current: sequence.cursor + 1, finished: sequence.finished, steps };
 }
 
+/** KAN-158: {0} the step that delivered, {1} what is left of it for this step, {2} what was asked (EN catalog key). */
+export const FUNDING_REDUCED = 'You asked for {2}. Step {0} left {1}, so this step uses {1}.';
 /** One step of the workflow beside a simulation, which covers the current step alone. */
 export type SequenceSimulationStep = { readonly number: number; readonly action: string; readonly network: string; readonly state: 'COMPLETED' | 'SIMULATED' | 'PENDING' | 'WAITS';
   readonly text: { readonly key: string; readonly args: readonly string[] } };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
+import { STRATEGY_EXAMPLES, AVALANCHE_EXAMPLES } from '../engine/strategy-examples';
 import { composeStrategy, composeWorkflow } from '../engine/strategy-engine';
 import { codeCapabilities, strategyInScope, supportedAssets, supportedNetworks } from '../engine/capability-catalog';
 import { compileSchema, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, TEST_NETWORK_IDS, type StrategyInput } from '../engine/strategy-spec';
@@ -10,6 +10,7 @@ import { bindStrategy, verifyBinding } from '../automations/binding';
 import { readDelegationConfig } from '../delegation/config';
 import { composeWorkflowOrRefuse, strategyTestNetworks, validateStrategy } from './strategy.ts';
 import { PlatformRefusal } from './refusal.ts';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const refusal = (run: () => unknown) => { try { run(); } catch (cause) { return cause instanceof PlatformRefusal ? { code: cause.message, extra: cause.extra } : cause; } return null; };
 const testnetExamples = STRATEGY_EXAMPLES.filter(e => !strategyInScope(e.strategy)), mainnetExamples = STRATEGY_EXAMPLES.filter(e => strategyInScope(e.strategy));
@@ -60,10 +61,10 @@ describe('BUILD-FLOFI-MAINNET-PRODUCT-001: public composition, discovery and han
     expect(assets.some(a => a.symbol === 'devUSDC')).toBe(false);
     expect(supportedAssets('PUBLIC_MAINNET', 'base-sepolia')).toEqual([]);
     const rows = codeCapabilities('PUBLIC_MAINNET');
-    expect(rows.length).toBe(mainnetExamples.length);
+    expect(rows.length).toBe(mainnetExamples.length + whereAvalanche(...AVALANCHE_EXAMPLES).length);
     expect(rows.every(r => r.funds === 'REAL_FUNDS' && r.publicEnvironment === 'MAINNET')).toBe(true);
     // Engineering certification still sees every registered row.
-    expect(codeCapabilities('ENGINEERING').length).toBe(STRATEGY_EXAMPLES.length);
+    expect(codeCapabilities('ENGINEERING').length).toBe(STRATEGY_EXAMPLES.length + whereAvalanche(...AVALANCHE_EXAMPLES).length);
   });
   it('automates mainnet actions only, and a test-network automation proposes nothing more', () => {
     const testnetSwap = testnetExamples.find(e => e.strategy.action === 'swap')!.strategy, mainnetSwap = mainnetExamples.find(e => e.strategy.action === 'swap')!.strategy;

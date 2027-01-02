@@ -5,12 +5,13 @@ import { transferDetails } from './robinhood-transfer-authoring';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { canvasAmountCommand } from './canvas-action-setup';
 import { editorHistoryReducer, initialEditorHistory } from './editor-history';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 describe('native self-transfer Canvas parity', () => {
   // BUILD-RH-002 adds Robinhood Chain mainnet (native ETH and catalog assets); the testnets stay native self-transfers. BUILD-BASE-001 adds Base.
   // BUILD-BITCOIN-WALLET-003 adds Bitcoin Mainnet (native BTC to an explicit Bitcoin address).
   it('offers the two test networks and the registered mainnets', () => {
-    expect(cryptoProfiles('transfer' as CryptoAction).map(p => p.network)).toEqual(['Robinhood Chain Testnet', 'Ethereum Sepolia', 'Robinhood Chain', 'Base', 'Arbitrum One', 'Ethereum', 'Solana', 'Solana Devnet', 'Bitcoin']);
+    expect(cryptoProfiles('transfer' as CryptoAction).map(p => p.network)).toEqual(['Robinhood Chain Testnet', 'Ethereum Sepolia', 'Robinhood Chain', 'Base', 'Arbitrum One', 'Ethereum', ...whereAvalanche('Avalanche'), 'Solana', 'Solana Devnet', 'Bitcoin']);
     expect(cryptoProfiles('transfer' as CryptoAction).find(p => p.network === 'Bitcoin')?.tokens).toEqual(['BTC']);
     expect(cryptoProfiles('transfer' as CryptoAction).slice(0, 2).every(p => p.tokens.join() === 'ETH')).toBe(true);
   });

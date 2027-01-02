@@ -16,7 +16,8 @@ import { INTEGRATED_FEE_NETWORKS } from './platform-fee/integrated-leg';
 import { USER_FUNDED_MAINNET_CHAINS } from './user-funded/config';
 import { FLOFI_WALLET_EVM_CHAIN_IDS } from './wallet/flofi-signing';
 
-const NETWORKS = [...EVM_NETWORK_KEYS.map(key => ({ name: EVM_NETWORKS.named(key)!.name, chain: EVM_NETWORKS.named(key)!.chain })), { name: 'Solana', chain: SOLANA_MAINNET_CHAIN as string }, { name: 'Bitcoin', chain: BITCOIN_MAINNET as string }];
+// The document states the default build, so Avalanche has no column in it until the network is part of the product.
+const NETWORKS = [...EVM_NETWORK_KEYS.filter(key => key !== 'avalanche').map(key => ({ name: EVM_NETWORKS.named(key)!.name, chain: EVM_NETWORKS.named(key)!.chain })), { name: 'Solana', chain: SOLANA_MAINNET_CHAIN as string }, { name: 'Bitcoin', chain: BITCOIN_MAINNET as string }];
 const row = (name: string, has: (chain: string) => boolean) => `| ${name} | ${NETWORKS.map(({ chain }) => has(chain) ? 'yes' : '–').join(' | ')} |`;
 const head = (first: string) => [`| ${first} | ${NETWORKS.map(({ name }) => name).join(' | ')} |`, `| --- |${' --- |'.repeat(NETWORKS.length)}`];
 const evm = (list: ReadonlySet<number> | readonly number[]) => (chain: string) => [...list].some(id => chain === `eip155:${id}`);

@@ -154,6 +154,8 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ sequence }), language: 'EN' }));
     expect(html.match(/data-sequence-state=/g)).toHaveLength(2);
     expect(html).toContain('Uses up to 0.001 WETH from step 1');
+    const lower = { ...sequence!, steps: sequence!.steps.map(step => step.funding ? { ...step, funding: { from: 1, bound: '0.0006 WETH', cap: '0.001 WETH', reduced: true as const } } : step) };
+    expect(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ sequence: lower }), language: 'EN' }))).toContain('You asked for 0.001 WETH. Step 1 left 0.0006 WETH, so this step uses 0.0006 WETH.');
     expect(html).toContain('2 separate wallet transactions. If a step fails or you stop, the steps already done are not undone.');
     expect(visible(html).match(/conversation-review-compact"/g)).toHaveLength(1);
   });

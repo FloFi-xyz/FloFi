@@ -38,7 +38,12 @@ describe('Flight legal pages use the saved language and factual approved content
     vi.mocked(siteLanguage).mockResolvedValue('EN');
     const html = renderToStaticMarkup(await TermsPage());
     expect(html.match(/id="terms-\d+"/g)).toHaveLength(16);
-    expect(html).toContain('Version of November 12, 2026');
+    expect(html).toContain('Version of January 1, 2027');
+    // BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001: the fee as the policy states it, and never that there is none.
+    expect(html).toContain('FloFi charges a fee of 0.80% of the eligible amount'); expect(html).not.toMatch(/charges no fee/i);
+    vi.mocked(siteLanguage).mockResolvedValue('PT');
+    const pt = renderToStaticMarkup(await TermsPage());
+    expect(pt).toContain('Versão de 1º de janeiro de 2027'); expect(pt).toContain('uma taxa de 0,80% do valor elegível'); expect(pt).not.toMatch(/não cobra taxa/i);
     expect(html).toContain('FloFi does not execute anything on its own');
     expect(html).toContain('Only routes and contracts approved by FloFi can be used');
     expect(html).toContain('Brazilian Consumer Defense Code');

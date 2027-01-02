@@ -10,6 +10,7 @@ import { BASE_MAINNET_HARNESS } from '../server/base-mainnet';
 import { BASE_TOKEN_LIST_TEXT } from '../server/base-mainnet.test-harness';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
 import { requestFacts, type McpRuntime } from './runtime';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const example = (id: string) => STRATEGY_EXAMPLES.find(e => e.id === id)!.strategy;
 /** A runtime that records every deployment-fact read and every owner-scoped read. */
@@ -117,7 +118,8 @@ describe('the MCP gateway reads each deployment fact once per request', () => {
     expect(new Set(c.calls).size).toBe(c.calls.length);
     expect(c.count('mode:bitcoin-transfer')).toBe(1);
     expect(c.count('info:bitcoin-transfer')).toBe(1);
-    expect(c.calls).toHaveLength(75);
+    // Avalanche, where the build registers it, adds the mode of its three flows.
+    expect(c.calls).toHaveLength(75 + 3 * whereAvalanche('avalanche').length);
   });
 
   it('each request reads again, for the same principal and for another one', async () => {

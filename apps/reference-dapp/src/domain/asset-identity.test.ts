@@ -21,6 +21,7 @@ import { composeStrategy, semanticWorkflowHash } from '../engine/strategy-engine
 import { CATALOG_NETWORK_IDENTITIES, NETWORKS, catalogNetworkOfChatName, catalogNetworksNamed, networkIdentity } from './network-registry';
 import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const registerAll = () => { registerNetworkCatalog(baseCatalog()); registerNetworkCatalog(officialCatalog()); };
@@ -163,7 +164,7 @@ describe('AAVE-V3-CARD-CATALOG-FIX-001 token marks in Canvas cards and catalogs'
     // Every catalog network (Ethereum included) has a pinned catalog, and every pinned catalog feeds the reviewed marks.
     expect(new Set(PINNED_ASSET_CATALOGS.map(catalog => catalog.chain))).toEqual(new Set(CATALOG_NETWORK_IDENTITIES.map(network => network.chain)));
     for (const network of CATALOG_NETWORK_IDENTITIES) {
-      const pinned = networkCatalog(network.chain)!.assets.filter(asset => ['ETH', 'WETH', 'USDC'].includes(asset.symbol));
+      const pinned = networkCatalog(network.chain)!.assets.filter(asset => ['ETH', 'WETH', 'USDC', ...whereAvalanche('AVAX')].includes(asset.symbol));
       expect(pinned.length, network.name).toBeGreaterThanOrEqual(2);
       for (const asset of pinned) for (const value of [mark(asset.symbol, network.chain, asset.address ?? undefined), mark(asset.symbol, network.name)]) {
         expect(value, `${asset.symbol} on ${network.name}`).toMatchObject({ kind: 'image' });
@@ -178,7 +179,7 @@ describe('AAVE-V3-CARD-CATALOG-FIX-001 token marks in Canvas cards and catalogs'
     }
   });
   it('resolves every registered Aave V3 mainnet reserve by chain and address to a served image or a non-empty monogram', () => {
-    expect(new Set(AAVE_V3_MARKETS.map(market => market.network))).toEqual(new Set(['Ethereum', 'Base', 'Arbitrum One']));
+    expect(new Set(AAVE_V3_MARKETS.map(market => market.network))).toEqual(new Set(['Ethereum', 'Base', 'Arbitrum One', ...whereAvalanche('Avalanche')]));
     for (const loaded of [false, true]) {
       if (loaded) registerAll(); else resetNetworkCatalogs();
       for (const { market, reserve } of MAINNET_RESERVES) {

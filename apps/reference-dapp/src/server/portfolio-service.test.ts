@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
-import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import type { PositionAsset, PositionScan, PositionWallet } from '../domain/defi-positions';
 import type { LendingPositionView } from '../domain/solana-lending-positions';
 import type { SnapshotRow, SnapshotWallet } from '../domain/portfolio-snapshot';
@@ -461,7 +461,7 @@ describe('authorization, isolation and coverage', () => {
     const positions = async (wallet: PositionWallet): Promise<readonly PositionScan[]> => { if (wallet.address === EVM_OTHER) throw new Error('POSITION_SCAN_BROKEN'); return [scan(AAVE), scan({ ...AAVE, network: 'Ethereum', chain: ETHEREUM, status: 'NETWORK_UNAVAILABLE', observedAt: null, provenance: null })]; };
     const value = await snapshot([evm(), evm(EVM_OTHER)], { prices: feeds({ ETH: '3000' }), modes: { 'arbitrum-one': 'fail' }, evm: { base: { native: 10n ** 18n }, ethereum: { fail: true } } }, { positions });
     expect(value.coverage.networks.filter(network => network.wallet === 0).map(network => [network.network, network.status, network.code])).toEqual([['ethereum', 'UNAVAILABLE', 'PUBLIC_RPC_UNAVAILABLE'], ['base', 'COMPLETE', 'DISCOVERY_NOT_CONFIGURED'],
-      ['arbitrum-one', 'UNAVAILABLE', 'PORTFOLIO_NETWORK_GATE_UNAVAILABLE'], ['robinhood', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED']]);
+      ['arbitrum-one', 'UNAVAILABLE', 'PORTFOLIO_NETWORK_GATE_UNAVAILABLE'], ['robinhood', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ...whereAvalanche(['avalanche', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'])]);
     expect(value.coverage.protocols.filter(protocol => protocol.wallet === 0).map(protocol => [protocol.network, protocol.status])).toEqual([['base', 'COMPLETE'], ['ethereum', 'UNSUPPORTED']]);
     expect(new Set(value.coverage.protocols.filter(protocol => protocol.wallet === 1).map(protocol => protocol.status))).toEqual(new Set(['UNAVAILABLE']));
     expect(value.totals).toMatchObject({ walletUsd: '6000.00', netUsd: null, complete: false });

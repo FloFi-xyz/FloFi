@@ -243,7 +243,7 @@ describe('native contract settlement', () => {
     expect(await c.service.observe(confirmed.id)).toMatchObject({ error, evidence: null, destination: null });
   });
 
-  it.each(Object.values(UNIVERSAL_NETWORKS).filter(n => n.ecosystem === 'EVM' && n.key !== 'arbitrum-one').map(n => n.key))(
+  it.each(Object.values(UNIVERSAL_NETWORKS).filter(n => n.ecosystem === 'EVM' && n.key !== 'arbitrum-one' && n.key !== 'avalanche' /* only USDC arrives there: avalanche-bridge.test.ts */).map(n => n.key))(
     'reconciles a RelayRouter fill to an EIP-7702 recipient on %s with only callTracer support', async key => {
       const c = await setup(), destination = c.chainOf(key), source = c.chainOf('arbitrum-one');
       destination.state.code.set(EVM_OWNER, '0xef0100' + '63'.repeat(20));
@@ -1069,6 +1069,56 @@ describe('N: wrong chain, wrong recipient, modified quote, changed bytes, unexpe
     expect(record.attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED' });
     expect(record.authorization).toBeNull();
     expect(c.solana.state.sent.size).toBe(0);
+  });
+  it('KAN-158: Phantom\'s own additions as production recorded them (two checks before the deposit, two after, a higher unit limit): refused, nothing sent, and the step says why and can be reviewed again', async () => {
+    const c = await setup(), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain, inputAsset: token('solana'),
+      outputAsset: token('arbitrum-one'), amount: '301120', recipient: EVM_RECIPIENT });
+    const run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    const limit = (run.review.source as { computeUnitLimit: number }).computeUnitLimit;
+    const refused = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction, message => {
+      const m = parseMessageV0(message), [units, price, deposit] = decompileMessageV0(m, {}), raised = Uint8Array.from(units!.data), at = new DataView(raised.buffer); at.setUint32(1, limit + 11_908, true);
+      // AssertAccountInfo, silent: the owner keeps at least 0 lamports.
+      const check = { programId: 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', accounts: [{ pubkey: c.wallet.publicKey, isSigner: true, isWritable: true }], data: Uint8Array.from([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]) };
+      return serializeMessageV0(compileMessageV0(c.wallet.publicKey, [{ ...units!, data: raised }, price!, check, check, deposit!, check, check], m.blockhash, {}));
+    }));
+    expect(refused.attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_TRANSACTION_CHANGED', transactionHash: null,
+      walletChange: { reviewedInstructions: 3, returnedInstructions: 7, otherInstructionsPreserved: true, feePayerChanged: false, signersChanged: false, blockhashChanged: false,
+        computeBudget: { reviewed: { unitLimit: limit }, returned: { unitLimit: limit + 11_908 } } } });
+    expect(c.solana.state.sent.size).toBe(0); expect(universalNeedsObservation(refused)).toBe(false); expect(financialRunStatus(refused)).toBe('CANCELLED');
+    // Nobody cancelled it: it was not sent, with its reason, and the same step is reviewed again on the same run.
+    const { progress, evidence } = financialView(await roundTripLog(c, run.id)), deposit = progress.steps.flatMap(step => step.operations).find(item => item.id === 'DEPOSIT')!;
+    expect(deposit).toMatchObject({ state: 'not-submitted', hash: null, reason: 'UNIVERSAL_TRANSACTION_CHANGED' });
+    expect(evidence.operations.DEPOSIT).toMatchObject({ note: expect.stringMatching(/^Your wallet changed the transaction’s fee settings/), noteArgs: [String(limit), String(limit + 11_908), expect.any(String), expect.any(String)] });
+    const { projectExecutionResult, refreshableAfterNothingSent } = await import('../../domain/execution-result'), { refreshableRun } = await import('../../domain/canvas-lifecycle');
+    expect(projectExecutionResult(progress)).toMatchObject({ label: 'Transaction not submitted', message: 'This request was not sent, so it moved no funds. Review it again and sign when you are ready.' });
+    expect(refreshableAfterNothingSent(progress)).toBe(true); expect(refreshableRun({ kind: 'universal' } as Parameters<typeof refreshableRun>[0], progress)).toBe(true);
+    // The Dashboard says the same: not submitted, and declined by nobody.
+    const view = projectDashboardRun({ runId: run.id, flow: 'crosschain-universal', status: 'CANCELLED', errorCode: refused.error, ownerAccount: refused.owner, needsObservation: false, attentionRequired: false, attempts: [] } as unknown as Parameters<typeof projectDashboardRun>[0], { ...progress, evidence });
+    expect(view.status).toBe('Transaction not submitted'); expect(view.attention).toContain('The request was not submitted'); expect(view.attention).not.toContain('Wallet confirmation was declined');
+    // In a workflow whose first step is done, the whole never says that nothing moved.
+    const { workflowPaused } = await import('../../domain/workflow-progress'), at = (completed: number, current: number) => ({ steps: [], completed, total: 6, current, finished: false, attention: true });
+    expect(workflowPaused(at(1, 2), progress, true)).toEqual({ label: 'Workflow partially completed', key: 'Step 1 is done and moved its funds. It is not repeated. Continue from step {0}.', args: ['2'] });
+    expect(workflowPaused(at(3, 4), progress, true)).toMatchObject({ args: ['4', '3'] }); expect(workflowPaused(at(0, 1), progress, true)).toBeNull(); expect(workflowPaused(at(1, 2), { state: 'active' }, true)).toBeNull();
+    // A bridge before it that delivered and still settles is never the step to continue from.
+    expect(workflowPaused({ ...at(1, 2), steps: [1, 2, 3].map(number => ({ number, action: '', network: '', phase: null, text: { key: '', args: [] }, current: number === 3, delivered: null })) }, progress, true)).toBeNull();
+    // A stopped step without a way on is never said to have one.
+    expect(workflowPaused(at(3, 4), progress, false)).toMatchObject({ key: 'Steps 1 to {0} are done and moved their funds. They are not repeated.', args: ['3'] });
+    const fresh = await c.service.refresh(run.id); expect(fresh.id).toBe(run.id); expect(fresh.authorization).toBeNull(); await c.service.review(run.id, fresh.review.commitment, w);
+    const again = await c.service.begin(run.id, c.wallet.publicKey, w); if (again.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    const sent = await c.service.submit(run.id, c.wallet.sign(again.unsignedTransaction)); expect(sent.attempts.at(-1)).toMatchObject({ state: 'PENDING' }); expect(c.solana.state.sent.size).toBe(1);
+  });
+  it('KAN-158: a node that does not answer after the wallet signed the reviewed bytes is not said to be a change of the wallet\'s; nothing is sent and the step can be reviewed again', async () => {
+    for (const cause of [new Error('SOLANA_RPC_UNAVAILABLE'), new TypeError('fetch failed')]) {
+      let down = false;
+      const c = await setup({ solanaRpc: rpc => (method, params) => down && method === 'getBlockHeight' ? Promise.reject(cause) : rpc(method, params) }), w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'), outputAsset: token('base'), amount: '10000000', recipient: EVM_RECIPIENT });
+      const run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w); if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+      down = true;
+      const refused = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction));
+      expect(refused.attempts.at(-1)).toMatchObject({ state: 'CANCELLED', note: 'UNIVERSAL_SUBMISSION_CHECK_UNAVAILABLE', transactionHash: null }); expect(c.solana.state.sent.size).toBe(0);
+      const { progress, evidence } = financialView(refused), { refreshableAfterNothingSent } = await import('../../domain/execution-result');
+      expect(evidence.operations.DEPOSIT!.note).toMatch(/^Your wallet signed the transaction you reviewed, but FloFi could not complete its final checks/); expect(refreshableAfterNothingSent(progress)).toBe(true);
+    }
   });
   it('execution stays off unless the deployment opts in; the wrong owner is refused', async () => {
     const off = await setup({ executionEnabled: false }), w = evmBridge(), run = await reviewed(off, w, EVM_OWNER);

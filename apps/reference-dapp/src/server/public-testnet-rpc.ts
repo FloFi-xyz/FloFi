@@ -39,6 +39,8 @@ export function logRangeRefused(cause: unknown): boolean {
   return rpcReverted !== true && (logRangeNamed(cause) || typeof code === 'number' && LOG_RANGE_CODES.includes(code)
     && (cause.message === 'PUBLIC_RPC_RESPONSE_INVALID' || cause.message === 'PUBLIC_RPC_UNAVAILABLE'));
 }
+/** A JSON-RPC error that says "come back later", whatever code the provider gives it. */
+export const throttledAnswer = (code: unknown, message: string): boolean => [-32005, -32007, -32011, -32016, 429].includes(Number(code)) || /rate limit|request limit|too many requests/i.test(message);
 function rpcResult(result: unknown, read?: { readonly method: string; readonly params: readonly unknown[]; readonly status: number;
   readonly historicalTransaction: boolean }): unknown {
   const error = result && typeof result === 'object' && 'error' in result && result.error && typeof result.error === 'object'
@@ -59,7 +61,7 @@ function rpcResult(result: unknown, read?: { readonly method: string; readonly p
         || read.historicalTransaction && (read.method === 'eth_getTransactionReceipt' || read.method === 'eth_getTransactionByHash'))
         && /(?:transaction|tx) (?:was )?not found|unknown (?:transaction|tx)/i.test(message))))
     throw Object.assign(new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE'), { rpcErrorCode: code });
-  if (error && (code === -32005 || code === -32007 || code === -32011 || code === -32016 || code === 429 || /rate limit|request limit|too many requests/i.test(message)
+  if (error && (throttledAnswer(code, message)
     || code === -32603 && (!read || /^internal(?: json-rpc| server)? error[.!]?$/i.test(message))
     || read && ([401, 403, 408, 429].includes(read.status) || read.status >= 500
       || /timed out|request timeout|deadline exceeded|service unavailable|bad gateway|upstream (?:error|unavailable)|server overloaded/i.test(message))
@@ -291,7 +293,7 @@ const ENVELOPE_GIVEN_UP = 'RPC_ENVELOPE_GIVEN_UP';
 function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>,
   options: { readonly methods: readonly string[]; readonly coalesced: readonly string[]; readonly retries?: number; readonly envelopeAttempts?: number }): Rpc {
   const single = createBaseSepoliaReadRpc(url, options.methods), allowed = new Set(options.methods), coalesced = new Set(options.coalesced);
-  const pending = new Map<AbortSignal | undefined, PendingRead[]>();
+  const pending = new Map<AbortSignal | undefined, (PendingRead & { readonly key: string })[]>();
   // Public Base counts items even when they arrive in one envelope (25/second limit).
   const batchLimit = chainId === 8453 && !pacing.maxInFlight ? 5 : BATCH_LIMIT;
   let batchDisabledUntil = 0;
@@ -391,7 +393,15 @@ function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<type
           for (let start = 0; start < entries.length; start += batchLimit) void flush(entries.slice(start, start + batchLimit), context);
         });
       }
-      queue.push({ method, params, resolve, reject });
+      // The same read (method, parameters and block) of the same caller, asked in the same moment, travels once: every one who asked gets that one answer, or that one failure.
+      const key = JSON.stringify([method, params]), same = queue.find(entry => entry.key === key);
+      if (same) {
+        const first = { resolve: same.resolve, reject: same.reject };
+        same.resolve = value => { first.resolve(value); resolve(value); };
+        same.reject = reason => { first.reject(reason); reject(reason); };
+        return;
+      }
+      queue.push({ method, params, resolve, reject, key });
     });
   }, chainId);
 }
@@ -493,24 +503,7 @@ export function pacedReadRpc(rpc: Rpc, options: { minIntervalMs?: number; retrie
  * retry rule: only PUBLIC_RPC_UNAVAILABLE is retried; an answer the node gave never is. Reads only; no send method passes through here.
  */
 function concurrentPacedRpc(rpc: Rpc, minIntervalMs: number, retries: number, sleep: (ms: number) => Promise<void>, maxInFlight: number): Rpc {
-  let last = 0, pausedUntil = 0, active = 0;
-  const waiting: (() => void)[] = [];
-  // P0 catalog reliability (review): a read whose caller left never takes a slot or a pacing turn, and a wake-up it received is passed on to the
-  // next waiter, so an abandoned read cannot stall a live one.
-  const acquire = async (context: RpcContext | undefined) => {
-    for (;;) {
-      if (abandoned(context)) throw new Error(READ_ABANDONED);
-      if (active < maxInFlight) {
-        const wait = Math.max(last + minIntervalMs, pausedUntil) - Date.now();
-        if (wait <= 0) { active++; last = Date.now(); return; }
-        await backoff(sleep, wait, context);
-      } else {
-        await new Promise<void>(resolve => waiting.push(resolve));
-        if (abandoned(context)) { waiting.shift()?.(); throw new Error(READ_ABANDONED); }
-      }
-    }
-  };
-  const release = () => { active--; waiting.shift()?.(); };
+  const { acquire, release, pause } = readTurns(minIntervalMs, maxInFlight, sleep);
   return async (method, params, context) => {
     const asked = performance.now();
     for (let attempt = 0; ; attempt++) {
@@ -523,11 +516,34 @@ function concurrentPacedRpc(rpc: Rpc, minIntervalMs: number, retries: number, sl
         const unanswered = cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE' && !logRangeNamed(cause);
         // An unanswered read pauses the later starts for its backoff even when it is not retried itself (a one-attempt client, review: the
         // pause was skipped with `retries: 0`, so a rate-limited endpoint kept receiving six reads at once).
-        if (unanswered) pausedUntil = Math.max(pausedUntil, Date.now() + 500 * 2 ** attempt);
+        if (unanswered) pause(500 * 2 ** attempt);
         if (!unanswered || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
       } finally { release(); }
     }
   };
+}
+/** The turns of a dedicated endpoint, shared by every client shape that reads one (the catalog clients above, the Aave client): when a read may start, and a pause for all of them. */
+export function readTurns(minIntervalMs: number, maxInFlight: number, sleep: (ms: number) => Promise<void> = ms => new Promise<void>(resolve => setTimeout(resolve, ms))) {
+  let last = 0, pausedUntil = 0, active = 0;
+  const waiting: (() => void)[] = [];
+  // P0 catalog reliability (review): a read whose caller left never takes a slot or a pacing turn, and a wake-up it received is passed on to the
+  // next waiter, so an abandoned read cannot stall a live one.
+  const acquire = async (context: RpcContext | undefined) => {
+    for (;;) {
+      // Also after a pause: a read woken by a release and abandoned while it waited out a throttle still holds the only wake-up there was.
+      if (abandoned(context)) { if (active < maxInFlight) waiting.shift()?.(); throw new Error(READ_ABANDONED); }
+      if (active < maxInFlight) {
+        const wait = Math.max(last + minIntervalMs, pausedUntil) - Date.now();
+        if (wait <= 0) { active++; last = Date.now(); return; }
+        await backoff(sleep, wait, context);
+      } else {
+        await new Promise<void>(resolve => waiting.push(resolve));
+      }
+    }
+  };
+  const release = () => { active--; waiting.shift()?.(); };
+  const pause = (ms: number) => { pausedUntil = Math.max(pausedUntil, Date.now() + ms); };
+  return { acquire, release, pause };
 }
 /**
  * BUILD-FLOFI-EXECUTION-PERFORMANCE-001: read pacing for an operator-configured RPC endpoint. The public endpoints keep the measured

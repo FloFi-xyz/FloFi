@@ -24,6 +24,13 @@ export function financialAttemptState(attempt: Attempt | null | undefined): stri
   if (attempt.state === 'CANCELLED' && /_(WALLET_NONCE_(MISMATCH|BEHIND|AHEAD|RESPONSE_INVALID)|NONCE_CHANGED|WALLET_PROVIDER_CHANGED|RUN_CHANGED|RPC_ERROR_BEFORE_WALLET_SUBMISSION|WALLET_PREFLIGHT)$/.test(attempt.note ?? '')) return 'NOT_SUBMITTED';
   return attempt.state;
 }
+/**
+ * KAN-158: a Solana bridge deposit that ended before FloFi broadcast anything, and that the owner did not decline: the wallet changed it or could not sign it, or a last check failed. The service records every
+ * such attempt without a hash. The run's recorded status stays CANCELLED; its step is shown as not submitted, with the reason, and can be reviewed again. Not where the same signature already belongs to
+ * another run: that one may pay.
+ */
+export const refusedUnsent = (attempt: Attempt & { ecosystem?: string; transactionHash?: string | null } | null | undefined): boolean => attempt?.ecosystem === 'SOLANA' && attempt.state === 'CANCELLED' && !attempt.transactionHash
+  && !/_(?:REJECTED|DUPLICATE_SIGNATURE_NOT_SUBMITTED)$/.test(attempt.note ?? '');
 export function financialRunStatus(record: { verdict: string; phase: string; attempts: readonly Attempt[]; source?: unknown }): string {
   if (record.verdict !== 'PENDING') return record.verdict;
   const states = record.attempts.map(financialAttemptState);

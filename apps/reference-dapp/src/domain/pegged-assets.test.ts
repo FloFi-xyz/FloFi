@@ -31,7 +31,7 @@ describe('the coins that are meant to be one dollar', () => {
     expect([peggedAsset('arbitrum-one', YIELD_TOKENS.arbitrumUsdce), peggedAsset('arbitrum-one', YIELD_TOKENS.arbitrumUsdt)]).toMatchObject([{ symbol: 'USDC.e', feed: null }, { symbol: 'USDT', feed: null }]);
   });
   it('decides on every Aave reserve that could look like a dollar: a new one fails here until somebody does', () => {
-    const looks = reserves.filter(item => /USD|DAI|GHO|FRAX|MAI|EUR|BRL|BRS/.test(item.symbol) && !item.symbol.startsWith('PT-')), left = looks.filter(item => !peggedAsset(item.network, item.address));
+    const looks = reserves.filter(item => item.network !== 'avalanche' /* no Guardian and no peg is offered there */ && /USD|DAI|GHO|FRAX|MAI|EUR|BRL|BRS/.test(item.symbol) && !item.symbol.startsWith('PT-')), left = looks.filter(item => !peggedAsset(item.network, item.address));
     // Shares whose price grows by design, and euros: a distance from one dollar says nothing of them, or something false.
     expect(left.map(item => `${item.network} ${item.symbol}`).sort()).toEqual(['arbitrum-one EURS', 'base EURC', 'base syrupUSDC', 'ethereum EURC', 'ethereum eUSDe', 'ethereum sDAI', 'ethereum sUSDe', 'ethereum syrupUSDT']);
     expect(reserves.filter(item => item.symbol.startsWith('PT-')).every(item => peggedAsset(item.network, item.address) === null)).toBe(true);

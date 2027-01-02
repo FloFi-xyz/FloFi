@@ -110,6 +110,20 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     expect(completedByRecord('supply', supply('DIVERGENT'), 'w', 'node-003')).toBe(false);
     expect(completedByRecord('uniswap-pool', supply('RECONCILED'), 'w', 'node-003')).toBe(false);
   });
+  it('KAN-158: a Uniswap collection, withdrawal or exit that reconciled is proven again after a reload with another step added, and is never offered twice', async () => {
+    const { s, sequence, swapNode } = composed(), pointer = { nodeId: swapNode.nodeId, node: stepNodeKey(swapNode), kind: 'uniswap-pool', runKey: 'basepos-0001', received: null };
+    const run = (operation: string, verdict = 'RECONCILED', format = 'flofi.uniswap-position-run.v1', workflowId = s.workflow.workflowId) => ({ format, id: 'basepos-0001', owner: OWNER, verdict, request: { operation }, attempts: [{ step: operation, state: 'CONFIRMED', reconciled: true }],
+      workflow: { workflowId, nodes: [{ nodeId: swapNode.nodeId }] } });
+    const prove = (record: unknown) => proveCompletions([pointer], s.workflow, sequence, async () => record);
+    for (const operation of ['COLLECT', 'DECREASE', 'EXIT']) expect(completedByRecord('uniswap-pool', run(operation), s.workflow.workflowId, swapNode.nodeId), operation).toBe(true);
+    // Its own record is the proof, and only when it is final, reconciled, of a known form and of this workflow.
+    for (const record of [run('EXIT', 'PENDING'), run('EXIT', 'DIVERGENT'), run('EXIT', 'RECONCILED', 'flofi.other-run.v1'), run('EXIT', 'RECONCILED', undefined, 'another')]) expect((await prove(record)).proven).toEqual([]);
+    expect(ownerByRecord('uniswap-pool', run('EXIT'))).toBe(OWNER);
+    // A step that spends nothing of it goes on. (This card's output funds the next one, which a position run never proves: withheld, never repeated.)
+    const free = { steps: sequence!.steps.map(step => ({ ...step, funding: [], fundedBy: null })) };
+    expect(await proveCompletions([pointer], s.workflow, free, async () => run('COLLECT'))).toMatchObject({ unreadable: false, proven: [{ nodeId: swapNode.nodeId, runKey: 'basepos-0001', kind: 'uniswap-pool', received: null, owner: OWNER }] });
+    expect(await prove(run('COLLECT'))).toEqual({ proven: [], unreadable: true });
+  });
   it('P0 hotfix: a Router bridge counts again only from its own reconciled record (its owner read from that record)', () => {
     const bridge = (verdict: string, workflowId = 'w') => ({ verdict, owner: OWNER, workflow: { workflowId, nodes: [{ nodeId: 'node-003' }] } });
     expect(completedByRecord('router', bridge('RECONCILED'), 'w', 'node-003')).toBe(true);

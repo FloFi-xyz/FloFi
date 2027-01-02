@@ -6,7 +6,7 @@ import { canvasAddCommand } from './canvas-authoring';
 import { projectExecutionLifecycle, whileBridgeSettles, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { isFinalExecutionResult, projectExecutionResult } from './execution-result';
 import type { SimulationSource } from './simulation-presentation';
-import { answerLanguage, bindingIssue, chatChangeDependents, chatChangedSteps, classifyAnswer, conversationExecution, conversationPhase, conversationReview, describeChatChange, lifecycleRequest, lostSteps, reviewBinding, reviewChanges, workflowHash, type LifecycleView, sumByAsset } from './conversation-lifecycle';
+import { executionStatusAnswer, answerLanguage, bindingIssue, chatChangeDependents, chatChangedSteps, classifyAnswer, conversationExecution, conversationPhase, conversationReview, describeChatChange, lifecycleRequest, lostSteps, reviewBinding, reviewChanges, workflowHash, type LifecycleView, sumByAsset } from './conversation-lifecycle';
 import { conversationCopy } from './conversation-copy';
 import { portuguese } from '../i18n/pt';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
@@ -92,6 +92,12 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational lifecycle', () => {
   it('a declined wallet request is reported as not submitted, never as executed', () => {
     const execution = conversationExecution(withRun([{ step: 'approval', state: 'REJECTED', txHash: null }]))!;
     expect(execution).toMatchObject({ phase: 'FAILED', label: 'Transaction not submitted', final: true, completed: 0 });
+    // KAN-158: the same stopped step in a workflow whose first step is done: the whole is partial, its first step's funds moved, and this is where it goes on.
+    const workflowProgress = { completed: 1, total: 6, current: 2, finished: false, attention: true, steps: [] }, stopped = { ...withRun([{ step: 'approval', state: 'REJECTED', txHash: null }]), workflowProgress };
+    expect(conversationExecution(stopped)).toMatchObject({ phase: 'PARTIAL', label: 'Workflow partially completed', completed: 1, total: 6 });
+    for (const [language, said] of [['EN', /Step 1 is done and moved its funds\. It is not repeated\. Continue from step 2\./], ['PT', /A etapa 1 está concluída e movimentou seus fundos\. Ela não se repete\. Continue na etapa 2\./]] as const) {
+      const text = executionStatusAnswer(stopped, 'OUTCOME', language)!.text; expect(text).toMatch(said); expect(text).not.toMatch(/no funds moved|nenhum fundo/i);
+    }
     expect(execution.operations.every(operation => operation.hash === null)).toBe(true);
     expect(JSON.stringify(execution)).not.toMatch(/Execution completed|Confirmed/);
     const uncertain = conversationExecution(withRun([{ step: 'approval', state: 'UNKNOWN', txHash: null }], true))!;

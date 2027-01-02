@@ -20,11 +20,12 @@ import { awaitsFinalConfirmation, type ExecutionLifecycle, type LifecycleOperati
 import { currentExecution, isFinalExecutionResult, projectExecutionResult } from './execution-result';
 import { refundObservationMessage } from './financial-observation';
 import { shellChainLabel } from './product-shell';
+import { resumableRun } from './canvas-lifecycle';
 import type { Command } from './commands';
 import { conversationCopy } from './conversation-copy';
 import { translate } from '../i18n/translate';
 import type { SequencePresentation } from './sequence-presentation';
-import { runReconciled, type WorkflowProgressView } from './workflow-progress';
+import { runReconciled, workflowPaused, type WorkflowProgressView } from './workflow-progress';
 import { gaslessWalletRequests, isIncludedNetworkFee } from './gas-payment';
 import { semanticWorkflowFeeBasis } from '../platform-fee/semantic-basis';
 import { feeAmountText } from '../platform-fee/disclosure';
@@ -245,7 +246,9 @@ export function executionStatusAnswer(view: LifecycleView, asked: ExecutionQuest
   const progress = translate(language, '{0} of {1} steps completed', whole?.completed ?? live.completed, whole?.total ?? live.steps.length);
   const step = whole?.steps.find(item => item.current) ?? null;
   const where = step ? `${progress} · ${c.stepPhase(step.number, translate(language, step.action), translate(language, step.text.key, ...step.text.args))}` : progress;
-  const failure = () => c.statusFailed(translate(language, '{0}. {1}', translate(language, result?.label ?? live.label), translate(language, result?.message ?? live.message)));
+  const paused = workflowPaused(view.workflowProgress, live, resumableRun(view.source, live));
+  const failure = () => c.statusFailed(translate(language, '{0}. {1}', translate(language, paused?.label ?? result?.label ?? live.label),
+    [...paused ? [translate(language, paused.key, ...paused.args)] : [], translate(language, result?.message ?? live.message)].join(' ')));
   // "Yes" only for what the record proves reconciled: the whole workflow finished, or this run's every step reconciled from the chain
   // (`runReconciled`); a run whose requests confirmed before that is "confirmed, still reconciling".
   const runDone = phase === 'COMPLETED' && Boolean(result) && isFinalExecutionResult(live) && runReconciled(live);
@@ -296,7 +299,7 @@ export function conversationPhase(view: LifecycleView, question: PendingQuestion
     if (live.state === 'uncertain') return 'UNCERTAIN';
     if (live.state === 'complete') return 'COMPLETED';
     if (live.state === 'refunded') return 'REFUNDED';
-    if (live.state === 'attention') return projectExecutionResult(live)?.label === 'Execution partially completed' ? 'PARTIAL' : 'FAILED';
+    if (live.state === 'attention') return workflowPaused(view.workflowProgress, live, resumableRun(view.source, live)) || projectExecutionResult(live)?.label === 'Execution partially completed' ? 'PARTIAL' : 'FAILED';
     if (question?.kind === 'CONFIRM_CONTINUE' || question?.kind === 'CONFIRM_CONTINUE_REVIEW') return 'AWAITING_EXECUTION_CONFIRMATION';
     // BUILD-FLOFI-E2E-RELIABILITY-001: reconciling means a submitted request is being observed. A runtime that is merely busy (preparing the next
     // request, re-quoting) is not reconciling anything: announcing it as such repeated "0 of 1 actions completed" after every Continue.
@@ -510,7 +513,7 @@ export function conversationExecution(view: LifecycleView): ConversationExecutio
   // P0 hotfix (execution continuity): the count is the WHOLE workflow's (N = its steps; a step counts only once reconciled), never the current
   // step's own run ("0 of 1") — the same numbers Execute and the Dashboard show.
   const whole = view.workflowProgress && view.workflowProgress.total > 0 ? view.workflowProgress : null;
-  return { phase, label: result?.label ?? live.label, message: result?.message ?? live.message, completed: whole?.completed ?? live.completed, total: whole?.total ?? live.steps.length,
+  return { phase, label: workflowPaused(view.workflowProgress, live, resumableRun(view.source, live))?.label ?? result?.label ?? live.label, message: result?.message ?? live.message, completed: whole?.completed ?? live.completed, total: whole?.total ?? live.steps.length,
     current: live.active ? `${live.active.number}. ${live.active.action}` : null, operations, received, costs: live.evidence?.knownCosts ?? [], final: Boolean(result),
     sequenceStep: view.sequence ? { current: view.sequence.current, total: view.sequence.total, action: view.sequence.steps[view.sequence.current - 1]?.action ?? '',
       completed: whole?.completed ?? view.sequence.steps.filter(step => step.state === 'COMPLETED').length } : null };

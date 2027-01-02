@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { createBorrowNode, createLendingCompositionWorkflow, createNativeTransferNode, createSupplyNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { createBorrowNode, createLendingCompositionWorkflow, createNativeTransferNode, createSupplyNode, type SemanticWorkflow, whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 import { AAVE_V3_ETHEREUM, AAVE_V3_ARBITRUM, AAVE_V3_BASE, AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, AAVE_V3_LENDING_PROFILES, ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, ETHEREUM_SEPOLIA_ASSETS,
   ETHEREUM_SEPOLIA_TRANSFER, NATIVE_TRANSFER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, aaveLendingProfile, assertAaveLendingProfile, baseAssetRegistry,
   ethereumSepoliaAddChainParameters, executionCapabilityRegistry, nativeTransferProfile, resolveWorkflowCapability, LENDING_BASE_SEPOLIA } from '../src/index.js';
@@ -51,7 +51,7 @@ describe('Aave V3 lending profiles', () => {
     // BUILD-BASE-001 appends Base mainnet (USDC); the testnet profiles keep their order and identity.
     // BUILD AAVE-V3-EXPANSION-001: each mainnet market lists all its reserves after its verified native-USDC profile; the testnets are unchanged.
     expect(AAVE_V3_LENDING_PROFILES.slice(0, 2)).toEqual([AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA]);
-    expect([...new Set(AAVE_V3_LENDING_PROFILES.map(profile => profile.chain))]).toEqual([AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM].map(p => p.chain));
+    expect([...new Set(AAVE_V3_LENDING_PROFILES.map(profile => profile.chain))]).toEqual([AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM].map(p => p.chain).concat(whereAvalanche('eip155:43114')));
     for (const legacy of [AAVE_V3_BASE, AAVE_V3_ARBITRUM, AAVE_V3_ETHEREUM]) expect(AAVE_V3_LENDING_PROFILES.find(profile => profile.chain === legacy.chain)).toBe(legacy);
     expect(aaveLendingProfile('eip155:84532')).toBe(AAVE_V3_BASE_SEPOLIA);
     expect(aaveLendingProfile(ETH)).toBe(AAVE_V3_ETHEREUM_SEPOLIA);
@@ -68,7 +68,7 @@ describe('Aave V3 lending profiles', () => {
     expect(assertAaveLendingProfile(AAVE_V3_ETHEREUM_SEPOLIA)).toBe(AAVE_V3_ETHEREUM_SEPOLIA);
   });
   it('transfer profiles cover the two testnets and (BUILD-RH-002) Robinhood Chain mainnet, and Ethereum Mainnet separately', () => {
-    expect(NATIVE_TRANSFER_PROFILES.map(profile => profile.chain)).toEqual([ROBINHOOD_TESTNET_TRANSFER.chain, ETHEREUM_SEPOLIA_TRANSFER.chain, 'eip155:4663', 'eip155:8453', 'eip155:42161', 'eip155:1']);
+    expect(NATIVE_TRANSFER_PROFILES.map(profile => profile.chain)).toEqual([ROBINHOOD_TESTNET_TRANSFER.chain, ETHEREUM_SEPOLIA_TRANSFER.chain, 'eip155:4663', 'eip155:8453', 'eip155:42161', 'eip155:1', ...whereAvalanche('eip155:43114')]);
     expect(NATIVE_TRANSFER_PROFILES.slice(0, 2)).toEqual([ROBINHOOD_TESTNET_TRANSFER, ETHEREUM_SEPOLIA_TRANSFER]);
     expect(nativeTransferProfile(ETH)).toMatchObject({ chainHex: '0xaa36a7', settlement: 'L1', minimumConfirmations: 3, adapterId: 'evm.native-transfer' });
     expect(nativeTransferProfile('eip155:46630')).toMatchObject({ settlement: 'L2' });

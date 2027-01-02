@@ -28,6 +28,8 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { stepOutput } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
+import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
+import { strategyNamesNetwork, type CatalogNetworkId } from '../platform/catalogs';
 import { effectiveOrigins, originOfRequester, revenueOriginsActive, type ExecutionOrigin } from '../workflow-runs/execution-origins.ts';
 import { PLATFORM_FEE_BPS, PLATFORM_FEE_POLICY_ID } from './policy';
 import { workflowFeeBasis, type FeeLine } from './principal';
@@ -41,7 +43,8 @@ export type LedgerState = 'DUE' | 'NOT_APPLICABLE' | 'WAIVED' | 'UNSUPPORTED' | 
 export type LedgerEntry = { readonly workflowRunId: string; readonly state: LedgerState; readonly reason: string | null; readonly lines: readonly FeeLine[];
   readonly networkEnvironment: 'MAINNET' | 'PUBLIC_TESTNET' | 'MOCKED'; readonly origin: ExecutionOrigin | null };
 
-type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash: string; created_at: Date; network_environment: string;
+/** `at`: the cursor, to the microsecond PostgreSQL keeps. A `Date` stops at the millisecond, and the last row of a page would come back in the next one. */
+type RunRow = { run_id: string; at: string; older_than_catalogs: boolean; state: string; strategy: unknown; workflow_hash: string; created_at: Date; network_environment: string;
   steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null;
     /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a user-funded group's verified fee proof, on each of its reconciled steps. */
     kind?: string; executionId?: string; transactions?: { chain?: string }[];
@@ -103,7 +106,7 @@ const started = (run: Pick<RunRow, 'steps'>) => run.steps.some(s => s.outcome !=
  * the run's own workflow hash, so an engine or catalog change can never alter what an execution is accounted for.
  */
 export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' | 'workflow_hash' | 'network_environment' | 'steps'>,
-  origin: ExecutionOrigin | null): LedgerEntry | 'DEFERRED' | null {
+  origin: ExecutionOrigin | null, catalogsFresh = true): LedgerEntry | 'DEFERRED' | null {
   const networkEnvironment = environmentOf(run);
   if (!networkEnvironment) return null;
   const base = { workflowRunId: run.run_id, networkEnvironment, origin } as const;
@@ -115,6 +118,10 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
     return attention ?? (started(run) ? { ...base, state: 'WAIVED', reason: `WORKFLOW_${run.state}`, lines: [] } : null);
   if (run.state !== 'COMPLETED') return null;
   const workflow = composeWorkflowBound(run.strategy, run.workflow_hash);
+  // BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 (P03): a process without the official catalog of the run's network cannot read a workflow that completed. That says nothing about the run: it used to be recorded for
+  // good as a fee collected on an incomplete workflow (or as unreadable), so it waits for a pass that has the catalog.
+  // A token listed after this process loaded its catalog is the same case, until the catalog was read again (`catalogsFresh`) and still does not have it.
+  if (!workflow.ok && (workflow.code === 'ASSET_CATALOG_UNAVAILABLE' || workflow.code === 'ASSET_UNKNOWN' && !catalogsFresh)) return 'DEFERRED';
   if (!workflow.ok) return attention ?? { ...base, state: 'UNSUPPORTED', reason: workflow.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH'
     : 'PLATFORM_FEE_WORKFLOW_UNREADABLE', lines: [] };
   // Every executable step (Batch Payment legs included) must have reconciled: anything else is not an accountable completion.
@@ -145,13 +152,15 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
 export type AccrualReport = { readonly mode: 'DRY_RUN' | 'APPLY'; readonly examined: number; readonly recorded: number; readonly deferred: number;
   readonly byState: Readonly<Partial<Record<LedgerState, number>>>; readonly code: string | null };
 
+/** `prepareCatalogs`: how this process loads the official catalogs a stored strategy names (`EngineRuntime.prepareCatalogs`), true when each one loaded: a worker starts with none. */
+export type AccrualOptions = { readonly apply: boolean; readonly limit: number; readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean> };
 /**
  * Accrues every terminal workflow run created at or after the activation instant that has no ledger row yet. Idempotent and safe to run
  * concurrently or repeatedly (an existing row is never changed by accrual). Dry run unless `apply`. Only runs that produce a row are read
  * (completed, or ended after a step started, in a kept environment), walked by a keyset cursor, so runs that record nothing or are deferred can
  * never hold later ones back.
  */
-export async function accruePlatformFees(db: Database, tenantId: string, activation: FeeActivation, options: { readonly apply: boolean; readonly limit: number }): Promise<AccrualReport> {
+export async function accruePlatformFees(db: Database, tenantId: string, activation: FeeActivation, options: AccrualOptions): Promise<AccrualReport> {
   const workflows = await accrueWorkflowRuns(db, tenantId, activation, options);
   if (workflows.code) return workflows;
   const singles = await accrueSingleFlows(db, tenantId, activation, { ...options, limit: Math.max(1, options.limit) });
@@ -161,16 +170,18 @@ export async function accruePlatformFees(db: Database, tenantId: string, activat
     deferred: workflows.deferred + singles.deferred, byState, code: singles.code };
 }
 
-async function accrueWorkflowRuns(db: Database, tenantId: string, activation: FeeActivation, options: { readonly apply: boolean; readonly limit: number }): Promise<AccrualReport> {
+async function accrueWorkflowRuns(db: Database, tenantId: string, activation: FeeActivation, options: AccrualOptions): Promise<AccrualReport> {
   const empty = (code: string) => ({ mode: options.apply ? 'APPLY' as const : 'DRY_RUN' as const, examined: 0, recorded: 0, deferred: 0, byState: {}, code });
   if (!activation.accounting.active || !activation.accounting.from) return empty(activation.accounting.code ?? 'PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED');
   if (!await revenueOriginsActive(db)) return empty('PLATFORM_FEE_LEDGER_NOT_MIGRATED');
   if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 1_000) throw new Error('PLATFORM_FEE_ACCRUAL_REQUEST_INVALID');
   const byState: Partial<Record<LedgerState, number>> = {};
-  let recorded = 0, deferred = 0, examined = 0, after: { at: Date; id: string } | null = null;
-  while (examined < options.limit) {
+  let recorded = 0, deferred = 0, examined = 0, after: { at: string; id: string } | null = null;
+  const unavailable = new Set<string>();
+  // The limit is of runs this pass could decide: deferred ones are walked past, so however many wait, a later one is still reached.
+  while (examined - deferred < options.limit) {
     const page: { readonly rows: RunRow[] } = await db.query<RunRow>(`
-      SELECT r.run_id, r.state, r.strategy, r.workflow_hash, r.created_at, h.network_environment,
+      SELECT r.run_id, r.state, r.strategy, r.workflow_hash, r.created_at, r.created_at::text AS at, r.created_at < now() - interval '10 minutes' AS older_than_catalogs, h.network_environment,
         (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'outcome', s.outcome) ORDER BY s.step_index), '[]'::jsonb)
            FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps
       FROM workflow_runs r JOIN mcp_handoffs h ON h.tenant_id = r.tenant_id AND h.handoff_id = r.handoff_id
@@ -181,15 +192,25 @@ async function accrueWorkflowRuns(db: Database, tenantId: string, activation: Fe
           AND s.run_id = r.run_id AND s.outcome->'evidence'->>'environment' = 'MOCKED'))
         AND NOT EXISTS (SELECT 1 FROM platform_fee_ledger l WHERE l.tenant_id = r.tenant_id AND l.workflow_run_id = r.run_id)
         AND ($4::timestamptz IS NULL OR (r.created_at, r.run_id) > ($4::timestamptz, $5::text))
-      ORDER BY r.created_at, r.run_id LIMIT $3`, [tenantId, activation.accounting.from, Math.min(100, options.limit - examined), after?.at ?? null, after?.id ?? null]);
+      ORDER BY r.created_at, r.run_id LIMIT $3`, [tenantId, activation.accounting.from, Math.min(100, options.limit - (examined - deferred)), after?.at ?? null, after?.id ?? null]);
     const rows = page.rows;
     if (!rows.length) break;
     examined += rows.length;
-    after = { at: rows.at(-1)!.created_at, id: rows.at(-1)!.run_id };
+    after = { at: rows.at(-1)!.at, id: rows.at(-1)!.run_id };
     const origins = await effectiveOrigins(db, tenantId, { runIds: [], workflowRunIds: rows.map(r => r.run_id) });
     for (const row of rows) {
       if (!accountedExecution(activation, row.created_at)) continue;
-      const entry = ledgerEntryOf(row, origins.workflowRuns.get(row.run_id)?.origin ?? null);
+      const entryOf = (fresh: boolean) => ledgerEntryOf(row, origins.workflowRuns.get(row.run_id)?.origin ?? null, fresh);
+      let entry = entryOf(!options.prepareCatalogs);
+      if (entry === 'DEFERRED' && options.prepareCatalogs) {
+        // A catalog that did not load is asked for once a pass, not once a run: its source may take its whole timeout to say so.
+        const named = CATALOG_NETWORK_IDENTITIES.filter(identity => strategyNamesNetwork(row.strategy, identity.key as CatalogNetworkId)).map(identity => identity.key).join();
+        if (!unavailable.has(named)) {
+          // A loaded catalog may be a copy of up to five minutes (the longest time one is kept). The list had the run's tokens when the run was created, so only for an older run does "not in it" say they were taken off.
+          const loaded = await options.prepareCatalogs(row.strategy) === true;
+          entry = entryOf(loaded && row.older_than_catalogs); if (entry === 'DEFERRED' && !loaded) unavailable.add(named);
+        }
+      }
       if (entry === 'DEFERRED') { deferred++; continue; }
       if (!entry) continue;
       byState[entry.state] = (byState[entry.state] ?? 0) + 1;
@@ -204,16 +225,17 @@ async function accrueWorkflowRuns(db: Database, tenantId: string, activation: Fe
   return { mode: options.apply ? 'APPLY' : 'DRY_RUN', examined, recorded, deferred, byState, code: null };
 }
 
-type SingleRow = { run_id: string; flow: string; created_at: Date; provenance: string;
+type SingleRow = { run_id: string; at: string; flow: string; created_at: Date; provenance: string;
   effective: { run_id: string; status: string; has_evidence: boolean; namespace: string; log_name: string; updated_at: string } | null };
 /**
  * Accrues terminal direct single-flow executions (pure decisions in `single-flow.ts`). Same exactly-once guarantees as workflow runs: one row per
  * root run, `ON CONFLICT DO NOTHING`, a keyset cursor, deferred rows retried by a later pass. A recovery run's outcome settles its root's row.
  */
-async function accrueSingleFlows(db: Database, tenantId: string, activation: FeeActivation, options: { readonly apply: boolean; readonly limit: number }): Promise<AccrualReport> {
+async function accrueSingleFlows(db: Database, tenantId: string, activation: FeeActivation, options: AccrualOptions): Promise<AccrualReport> {
   const byState: Partial<Record<LedgerState, number>> = {};
-  let recorded = 0, deferred = 0, examined = 0, after: { at: Date; id: string } | null = null;
-  while (examined < options.limit) {
+  let recorded = 0, deferred = 0, examined = 0, after: { at: string; id: string } | null = null;
+  let asked = false;
+  while (examined - deferred < options.limit) {
     const page: { readonly rows: SingleRow[] } = await db.query<SingleRow>(`
       WITH RECURSIVE roots AS (
         SELECT r.run_id, r.flow, r.created_at, r.provenance FROM execution_runs r
@@ -227,17 +249,17 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
         ORDER BY r.created_at, r.run_id LIMIT $3),
       chain AS (SELECT run_id AS root, run_id FROM roots UNION ALL
         SELECT c.root, e.run_id FROM execution_runs e JOIN chain c ON e.tenant_id = $1 AND e.recovery_of = c.run_id)
-      SELECT o.run_id, o.flow, o.created_at, o.provenance, (SELECT jsonb_build_object('run_id', e.run_id, 'status', e.status, 'has_evidence', e.has_evidence,
+      SELECT o.run_id, o.flow, o.created_at, o.created_at::text AS at, o.provenance, (SELECT jsonb_build_object('run_id', e.run_id, 'status', e.status, 'has_evidence', e.has_evidence,
           'namespace', e.namespace, 'log_name', e.log_name, 'updated_at', e.updated_at) FROM chain c JOIN execution_runs e ON e.tenant_id = $1 AND e.run_id = c.run_id
           WHERE c.root = o.run_id ORDER BY (e.status IN ('RECONCILED', 'COMPLETED') AND e.has_evidence) DESC,
             (e.status IN ('REVERTED', 'DIVERGENT', 'FAILED', 'REFUNDED')) DESC, e.created_at DESC LIMIT 1) AS effective
       FROM roots o ORDER BY o.created_at, o.run_id`,
-      [tenantId, activation.accounting.from, Math.min(100, options.limit - examined), after?.at ?? null, after?.id ?? null,
+      [tenantId, activation.accounting.from, Math.min(100, options.limit - (examined - deferred)), after?.at ?? null, after?.id ?? null,
         SETTLEMENT_WORKFLOW_PREFIX.length, SETTLEMENT_WORKFLOW_PREFIX]);
     const rows = page.rows;
     if (!rows.length) break;
     examined += rows.length;
-    after = { at: rows.at(-1)!.created_at, id: rows.at(-1)!.run_id };
+    after = { at: rows.at(-1)!.at, id: rows.at(-1)!.run_id };
     const origins = await effectiveOrigins(db, tenantId, { runIds: rows.map(r => r.run_id), workflowRunIds: [] });
     for (const row of rows) {
       const effective = row.effective, environment = singleFlowEnvironment(row.provenance);
@@ -252,8 +274,11 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
         // Any other failure (the database) aborts the pass and is retried by the next one.
         try { record = await readRunRecord(db, tenantId, effective.namespace, effective.log_name); }
         catch (error) { if (!(error instanceof Error && /^RUN_[A-Z_]+$/.test(error.message))) throw error; record = null; }
-        const basis = record === null ? { status: 'UNSUPPORTED' as const, reason: 'PLATFORM_FEE_RECORD_UNREADABLE', lines: [] as readonly FeeLine[] }
+        const basisOf = () => record === null ? { status: 'UNSUPPORTED' as const, reason: 'PLATFORM_FEE_RECORD_UNREADABLE', lines: [] as readonly FeeLine[] }
           : singleFlowFeeBasis(record, { final: true, flow: row.flow });
+        let basis = basisOf();
+        // Only Robinhood Chain's own catalog says whether its token is a Stock Token: loaded once a pass, as for the workflows above.
+        if (basis.status === 'UNSUPPORTED' && basis.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN' && options.prepareCatalogs && !asked) { asked = true; await options.prepareCatalogs({ network: 'robinhood' }); basis = basisOf(); }
         if (basis.status === 'UNSUPPORTED' && basis.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN') { deferred++; continue; }
         // Owed only when the reviewed transaction carried the fee leg (then collected with it, or the execution did not complete).
         const collectable = basis.status === 'FEEABLE' && reviewedFeeLeg(record) !== null;

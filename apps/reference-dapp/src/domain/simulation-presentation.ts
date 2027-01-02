@@ -82,10 +82,15 @@ export type SimulationSource =
  */
 export type FeeTreatment = 'ADDITIONAL' | 'CEILING' | 'INCLUDED' | 'COMPONENT' | 'OBLIGATION';
 /**
+ * BUILD-FLOFI-AVALANCHE-RPC-FEE-ALIGNMENT-001 (P03): FloFi's own fee, named with its amount wherever the reviewed transaction carries it. Until then the Canvas Review of a single step showed only the
+ * budget or the total it is part of. The chat's card has this line already (`conversation-cards.tsx`), so it does not repeat it.
+ */
+export const CHARGED_FEE_LABEL = 'FloFi fee (0.80%)';
+/**
  * V2 UX cleanup 001 (owner decision): the step detail lines that state what leaves the wallet or the risk after the step. With no Technical details in
  * the public UI, a Review shows each one as a plain row when the simulation provides it (labels and values unchanged; display only).
  */
-export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', 'Total from your wallet', 'Spends at most', 'Health factor after',
+export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', CHARGED_FEE_LABEL, 'Total from your wallet', 'Spends at most', 'Health factor after',
   'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee', 'Price impact']);
 /** V2 UX cleanup 001 (review: wallet-execution): a step's own material facts (the chat Review's `MATERIAL_STEP_DETAILS` shows them too). */
 export const REVIEW_STEP_FACTS: readonly string[] = Object.freeze(['Token mint', 'Step status', 'Funded by', 'Bound amount']);
@@ -885,7 +890,8 @@ function projectInEther(workflow: Workflow, context: ReviewContext, source?: Sim
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee deducted from the amount entered, inside this same transaction (as for Jupiter): the
       // budget is what leaves the wallet (and what the approval covers), the swap spends the operation amount shown as its input above.
       if (s && q.platformFee) s.details.push({ label: 'Budget', value: simulationAmount((BigInt(q.amountIn) + BigInt(q.platformFee.amount)).toString(), din, q.inputSymbol) ?? '—',
-        amount: 'up' }, { label: 'Operation amount', value: simulationAmount(q.amountIn, din, q.inputSymbol) ?? '—', amount: 'down' });
+        amount: 'up' }, { label: CHARGED_FEE_LABEL, value: simulationAmount(q.platformFee.amount, din, q.inputSymbol) ?? '—', amount: 'up' },
+        { label: 'Operation amount', value: simulationAmount(q.amountIn, din, q.inputSymbol) ?? '—', amount: 'down' });
       // P05: a quote that measured the exact swap (alone, or right after its approval) is more than the pool's price.
       const approvalOnly = feeCoversApprovalOnly(q), measured = !approvalOnly && Boolean(q.ownerReview || q.networkFee), owned = reviewedSwapRequest(r);
       if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && !measured) s.poolQuoteOnly = true;
@@ -933,9 +939,10 @@ function projectInEther(workflow: Workflow, context: ReviewContext, source?: Sim
         const providers = [...new Set(q.quote.routePlan.map(p => simulationProvider(p.label)).filter(Boolean))];
         if (providers.length) s.details.push({ label: 'Route pools', value: providers.join(' · ') });
         // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee is deducted from the amount entered, inside this same transaction: the budget is
-        // what leaves the wallet, the swap spends the rest (the fee line itself is the Review's one "FloFi fee (0.80%)" row).
+        // what leaves the wallet, the swap spends the rest.
         const leg = q.format === 'gryloo.jupiter-review.v1' ? q.platformFee : undefined;
         if (leg) s.details.push({ label: 'Budget', value: simulationAmount(q.amount, q.input.decimals, tokenIn) ?? '—', amount: 'up' },
+          { label: CHARGED_FEE_LABEL, value: simulationAmount(leg.amount, q.input.decimals, tokenIn) ?? '—', amount: 'up' },
           { label: 'Operation amount', value: simulationAmount(q.quote.inAmount, q.input.decimals, tokenIn) ?? '—', amount: 'down' });
       }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL; the network fee is the exact token amount it repays (its ceiling).
@@ -1120,7 +1127,7 @@ function projectInEther(workflow: Workflow, context: ReviewContext, source?: Sim
         const separateToken = q.gas && q.gas.token.mint !== q.asset.mint;
         const total = BigInt(q.amount) + BigInt(q.platformFee.amount) + (q.gas && !separateToken ? BigInt(q.gas.amount) : 0n);
         const debit = simulationAmount(total.toString(), q.asset.decimals, symbol);
-        s.details.push({ label: 'Recipient receives', value: amount ?? '—' },
+        s.details.push({ label: 'Recipient receives', value: amount ?? '—' }, { label: CHARGED_FEE_LABEL, value: simulationAmount(q.platformFee.amount, q.asset.decimals, symbol) ?? '—', amount: 'up' },
           { label: separateToken ? 'Transfer and FloFi fee' : 'Total from your wallet', value: debit ?? '—', amount: 'up' });
       }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL (Kora also advances any recipient account rent, inside the token fee).

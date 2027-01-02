@@ -6,6 +6,7 @@ import { abiString, CHAIN_NOW, catalogAssetOf, EVM_WALLET, evmChain, mintAt, SOL
 import { createBaseSepoliaReadRpc } from './public-testnet-rpc';
 import { alchemyTokenIndexer, decodeTokenString, DISCOVERY_EXTRA_CALLS, DISCOVERY_MAX_TOKENS, DISCOVERY_PAGES, discoverWalletTokens, suspiciousToken, tokenText, type TokenDiscoverySeams, type TokenIndexer } from './token-discovery';
 import { readWalletPortfolio } from './wallet-portfolio';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const DAI = tokenAt(0xd1), NEW = tokenAt(0xe1), OTHER = tokenAt(0xe2), HOSTILE = tokenAt(0xe3), ONE = '0x' + '1'.padStart(64, '0');
 const listing = (...addresses: readonly string[]) => ({ tokenBalances: addresses.map(contractAddress => ({ contractAddress, tokenBalance: ONE })) });
@@ -32,7 +33,7 @@ describe('EVM discovery', () => {
     expect(read.holdings.map(holding => holding.address)).toEqual([null, DAI]);
     expect(read.unlisted).toBe(0);
     // No other network was asked: off, or without an indexed source.
-    expect(networks.map(network => [network.networkId, network.status])).toEqual([['ethereum', 'UNSUPPORTED'], ['base', 'COMPLETE'], ['arbitrum-one', 'UNSUPPORTED'], ['robinhood', 'UNSUPPORTED']]);
+    expect(networks.map(network => [network.networkId, network.status])).toEqual([['ethereum', 'UNSUPPORTED'], ['base', 'COMPLETE'], ['arbitrum-one', 'UNSUPPORTED'], ['robinhood', 'UNSUPPORTED'], ...whereAvalanche(['avalanche', 'UNSUPPORTED'])]);
     expect(of('robinhood').code).toBe('DISCOVERY_NETWORK_UNSUPPORTED');
     expect(new Set(log.map(call => call.method))).toEqual(new Set(['eth_chainId', 'eth_blockNumber', 'eth_getCode', 'eth_call']));
   });

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, mentionsOwnFunds, namesOwnFunds, normalizedQuestion, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioScopeOf, portfolioSubjectOf,
   threadAfter, type PortfolioIntent, type PortfolioThread } from './portfolio-intent';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 /** One intent on one line: the ask, then its filters ("BALANCE networks=base assets=USDC"). */
 const compact = (value: PortfolioIntent | null): string => value === null ? 'null' : [value.ask, ...Object.entries(value).filter(([key]) => key !== 'ask' && key !== 'followUp')
@@ -65,7 +66,7 @@ const RECON: Readonly<Record<string, readonly string[]>> = {
   'TOTAL networks=arbitrum-one': [
     'Qual meu saldo na Arbitrum?',
   ],
-  'TOTAL networks=solana+ethereum+base+arbitrum-one+robinhood': [
+  [`TOTAL networks=${['solana', 'ethereum', 'base', 'arbitrum-one', 'robinhood', ...whereAvalanche('avalanche')].join('+')}`]: [
     'Quanto tenho somando EVM e Solana?',
   ],
   'POSITIONS': [

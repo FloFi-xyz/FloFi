@@ -12,6 +12,7 @@ import { networkIdentity } from './network-registry';
 import { aaveLendingSentence } from './supply-authoring';
 import { aaveSupplyExecution, collateralOnly, executionOf, identifyYieldRow, identifyYieldRows, knownYieldMarketId, marketOfProviderRow, solanaSupplyExecution, yieldRequestWithAmounts, yieldTokenOf } from './yield-execution';
 import { aaveYieldId, parseProviderRow, solanaLendingYieldId, type ProviderYieldRow, type YieldExecution } from './yield-market';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const NOW = Date.parse('2026-12-23T12:00:00.000Z'), OWNER = '0x1111111111111111111111111111111111111111';
 const row = (raw: Record<string, unknown>) => parseProviderRow(raw, NOW) as ProviderYieldRow;
@@ -101,15 +102,17 @@ describe('a provider row is a FloFi market only by exact identity', () => {
 });
 
 describe('the request of an executable market is FloFi\'s own grammar', () => {
+  // BUILD-FLOFI-AVALANCHE-001: no yield is sought there, so its reserves are research only.
+  const EARNING = AAVE_V3_MARKETS.filter(({ chain }) => !whereAvalanche('eip155:43114').includes(chain));
   const executable = (execution: YieldExecution) => { if (execution.kind !== 'EXECUTABLE') throw new Error(`${execution.kind} ${execution.reason}`); return execution; };
   it('parses for every registered Aave reserve, onto exactly that reserve', () => {
     let checked = 0;
-    for (const market of AAVE_V3_MARKETS) for (const reserve of market.reserves) {
+    for (const market of EARNING) for (const reserve of market.reserves) {
       const network = networkIdentity(market.chain)!.key, execution = executable(aaveSupplyExecution(network, reserve.asset)), command = parse(yieldRequestWithAmounts(execution, ['1'])!);
       expect(command, execution.request).toMatchObject({ type: 'ADD_SUPPLY', input: { network: market.network, asset: reserve.symbol, amount: '1', beneficiary: OWNER } });
       checked += 1;
     }
-    expect(checked).toBe(AAVE_V3_MARKETS.reduce((sum, market) => sum + market.reserves.length, 0));
+    expect(checked).toBe(EARNING.reduce((sum, market) => sum + market.reserves.length, 0));
     expect(checked).toBeGreaterThan(90);
   });
   it('parses for every Solana lending market a deposit earns in, onto exactly that market', () => {

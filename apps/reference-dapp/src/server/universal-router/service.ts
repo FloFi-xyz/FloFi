@@ -1794,15 +1794,17 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const a = attempt as UniversalSolanaAttempt, src = record.review.source as SolanaReviewSource;
       // Provider admission was re-checked when this transaction was prepared, immediately before the wallet prompt (`beginSolana`), and the
       // blockhash bounds the time since. A signed deposit is never discarded for a re-quote: it stays valid until its last valid block height.
-      let signed: SignedSolanaTransaction;
+      let signed: SignedSolanaTransaction, verified = false;
       try {
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's signature beside the owner's, both over the reviewed message.
         signed = isMayan(record.review.route) && !isMayanSwift(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
           : verifySignedSolanaSwap({ message: src.message, owner: record.owner, ...src.mayanSwift ? { lookupTables: src.mayanSwift.lookupTables } : {} }, signedTransaction, 'UNIVERSAL');
+        verified = true;
         if (now().getTime() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= src.lastValidBlockHeight) fail('UNIVERSAL_QUOTE_STALE');
         await claimSolana('signature', signed.signature, id);
       } catch (cause) {
-        const failure = cause instanceof Error && CODE.test(cause.message) ? cause.message : 'UNIVERSAL_TRANSACTION_CHANGED';
+        // KAN-158: once the wallet's bytes were verified, a node that did not answer is no change of the wallet's.
+        const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : null, failure = verified && !code?.startsWith('UNIVERSAL_') ? 'UNIVERSAL_SUBMISSION_CHECK_UNAVAILABLE' : code ?? 'UNIVERSAL_TRANSACTION_CHANGED';
         let change: SolanaWalletChange | undefined;
         if (failure === 'UNIVERSAL_TRANSACTION_CHANGED') try { change = describeSolanaWalletChange(src.message, signedTransaction, {}); } catch { change = undefined; }
         return save(replaceAttempt(deauthorized(record, failure), { ...a, state: 'CANCELLED', note: failure, ...change ? { walletChange: change } : {} }));

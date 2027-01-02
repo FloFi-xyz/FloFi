@@ -7,7 +7,7 @@
  * on Solana this also covers creating a missing token account), and the source network fee is paid separately in the source chain's native coin.
  * The included total is summed only when EVERY included fee is denominated in the input's own unit (the input token, or the same asset named
  * with the same symbol and decimals on the other chain): then it is an amount of what was sent, and its share of the input is meaningful. Otherwise (fees in another asset, no price to convert with) no total or
- * percentage is claimed and each fee is shown on its own. The FloFi 0.1% workflow fee is a separate obligation recorded at reconciliation; it is
+ * percentage is claimed and each fee is shown on its own. The FloFi fee (0.80%) is a separate obligation recorded at reconciliation; it is
  * not part of these provider fees.
  */
 export type BridgeFeeLine = { readonly amount: string; readonly decimals: number; readonly symbol: string; readonly included: boolean; readonly chainId: string; readonly token: string };

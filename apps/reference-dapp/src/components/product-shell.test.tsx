@@ -22,6 +22,7 @@ import { resetWalletLifecycleForTests, runWalletLifecycle, type SavedWallet } fr
 import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
 import { safeReturnPath } from '../accounts/account-session';
 import { LocaleProvider } from '../i18n/locale';
+import { whereAvalanche } from '@defi-workflow-engine/workflow-contracts';
 
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
 const wallet = vi.hoisted(() => ({ account: null as string | null, chainId: null as string | null,
@@ -464,7 +465,7 @@ describe('KAN-40 sidebar wallet menu view', () => {
     wallet.account = EVM; wallet.chainId = '0x2105';
     const shown = view();
     expect(shown.active).toMatchObject({ ecosystem: 'evm', network: 'Base' });
-    expect(shown.networks?.options.map(option => [option.label, option.current])).toEqual([['Base', true], ['Arbitrum', false], ['Robinhood Chain', false], ['Ethereum', false]]);
+    expect(shown.networks?.options.map(option => [option.label, option.current])).toEqual([['Base', true], ['Arbitrum', false], ['Robinhood Chain', false], ['Ethereum', false], ...whereAvalanche(['Avalanche', false])]);
     expect(shown.networks?.options.map(option => option.chain)).not.toEqual(expect.arrayContaining(['eip155:84532', 'eip155:11155111']));
     expect(wallet.switchNetwork).not.toHaveBeenCalled();
     shown.networks!.switchNetwork('eip155:42161');

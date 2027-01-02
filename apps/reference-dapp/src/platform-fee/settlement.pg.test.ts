@@ -13,7 +13,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CERTIFIED_FORWARD_MIGRATIONS, forwardMigrationSqlUrl, loadMigrations, migrate, type Database } from '@defi-workflow-engine/cloud-runtime';
+import { parseEthereumTokenList } from '@defi-workflow-engine/action-registry';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
+import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 import { composeWorkflow, semanticWorkflowHash } from '../engine/strategy-engine';
 import { platformFeeActivation } from './activation.ts';
 import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization } from './authorization.ts';
@@ -49,7 +52,7 @@ beforeAll(async () => {
 afterAll(async () => { await t?.drop(); });
 
 /** A single-flow run whose durable log ends with `record` (the projection reads that line), as a flow service would persist it. */
-async function singleRun(record: unknown, seed: { flow?: string; status?: string; workflowId?: string; recoveryOf?: string; createdAt?: Date } = {}): Promise<string> {
+async function singleRun(record: unknown, seed: { flow?: string; status?: string; workflowId?: string; recoveryOf?: string; createdAt?: Date | string } = {}): Promise<string> {
   const runId = `ett-${tag()}`, flow = seed.flow ?? 'ethereum-swap', name = `${runId}.jsonl`, status = seed.status ?? 'RECONCILED', createdAt = seed.createdAt ?? ago(1);
   const bytes = Buffer.from(JSON.stringify(record) + '\n'), workflowId = seed.workflowId ?? `wf-${runId}`;
   await db.query(`INSERT INTO workflows (tenant_id, workflow_id) VALUES ('default', $1) ON CONFLICT DO NOTHING`, [workflowId]);
@@ -233,8 +236,8 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
   });
   /** One user-funded run of [swap USDC, transfer 5 USDC] whose single batch carried the fee leg and whose reconciliation proved it. */
   async function batchRun(state: 'COMPLETED' | 'FAILED', swapAmount: string, fee: string,
-    variant: { readonly groupReconciled?: boolean; readonly staleHash?: boolean } = {}): Promise<string> {
-    const strategy = { version: 2, steps: [{ ...SWAP, amount: swapAmount }, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
+    variant: { readonly groupReconciled?: boolean; readonly staleHash?: boolean; readonly outputAsset?: string; readonly daysAgo?: number; readonly createdAt?: Date } = {}): Promise<string> {
+    const strategy = { version: 2, steps: [{ ...SWAP, amount: swapAmount, ...variant.outputAsset ? { outputAsset: variant.outputAsset } : {} }, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
     const w = compose(strategy), handoff = 'apr_' + b32(), id = 'wfr_' + b32(), hash = '0x' + randomBytes(32).toString('hex');
     await db.query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, requester_context, client_id, client_name, secret_digest, strategy,
         workflow_hash, engine_version, network_environment, funds_class, plan, status, claimed_namespace, claimed_address, claimed_at, claim_expires_at, applied_at,
@@ -246,7 +249,7 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
       VALUES ('default', $1, $2, 'EDITOR_SESSION', 'editor-x', 'eip155', $3, jsonb_build_object('eip155', $3::text), $4, $5, 'fixture', 2, 'USER_FUNDED', $8,
         CASE WHEN $8 = 'COMPLETED' THEN $6::timestamptz END, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy),
         // A deploy changed the canonical bytes since the run started: its stored hash no longer composes from its strategy.
-        variant.staleHash ? '0x' + randomBytes(32).toString('hex') : w.workflowHash, ago(1), new Date(NOW.getTime() + DAY), state]);
+        variant.staleHash ? '0x' + randomBytes(32).toString('hex') : w.workflowHash, variant.createdAt ?? ago(variant.daysAgo ?? 1), new Date((variant.createdAt ?? NOW).getTime() + DAY), state]);
     const proof = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs: [{ token: USDC.address, amount: fee }], transaction: hash, verified: true };
     // The pass records the proof on each reconciled step self-describing (its chain and each leg's decimals).
     const stepProof = { ...proof, chain: USDC.chainId, legs: [{ token: USDC.address, amount: fee, decimals: 6 }] };
@@ -292,6 +295,57 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(Math.max(NOW.getTime(), Date.now()) + DAY) }, 'MAINNET');
     expect(BigInt(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
     expect(totals.attentionByCode.PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW).toBeGreaterThanOrEqual(1);
+  });
+  it('a completed run of a listed token, accounted by a process that has no catalog yet, waits for it: never recorded as a fee on an incomplete workflow', async () => {
+    const LINK = parseEthereumTokenList(await readFile(new URL('../../../../packages/action-registry/test/fixtures/ethereum-token-list-fixture.json', import.meta.url), 'utf8'), '2026-10-17T00:00:00Z');
+    registerNetworkCatalog(LINK);
+    const id = await batchRun('COMPLETED', '110', '920000', { outputAsset: 'LINK', daysAgo: 2 });
+    resetNetworkCatalogs();
+    try {
+      // The catalog cannot be read now: nothing is written, whoever asks.
+      const unavailable = await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async () => false });
+      expect(unavailable.deferred).toBeGreaterThanOrEqual(1); expect(await runRow(id)).toBeUndefined();
+      await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 }); expect(await runRow(id)).toBeUndefined();
+      // However many wait, a later run is still reached by a pass of one, and a catalog that does not load is asked for once a pass.
+      const second = await (async () => { registerNetworkCatalog(LINK); const run = await batchRun('COMPLETED', '111', '928000', { outputAsset: 'LINK', daysAgo: 2 }); resetNetworkCatalogs(); return run; })();
+      const plain = await batchRun('COMPLETED', '112', '936000');
+      let tried = 0;
+      const pass = await accruePlatformFees(db, 'default', activation, { apply: true, limit: 1, prepareCatalogs: async () => { tried++; return false; } });
+      expect(pass.deferred).toBe(2); expect(tried).toBe(1); expect((await runRow(plain))?.state).toBe('DUE'); expect(await runRow(second)).toBeUndefined();
+      // The worker loads what the run's own strategy names, and the fee is recorded as what it is.
+      const asked: unknown[] = [];
+      await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async strategy => { asked.push(strategy); registerNetworkCatalog(LINK); return true; } });
+      expect(asked).toHaveLength(1); expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: null, lines: [{ fee: '920000' }] });
+      await settleIntegratedFees(db, 'default');
+      expect(await runRow(id)).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ ...USDC, amount: '920000', runId: id }] } });
+    } finally { resetNetworkCatalogs(); }
+  });
+  it('a deferred run created between two milliseconds, as PostgreSQL dates them, is walked past once and the pass ends', async () => {
+    registerNetworkCatalog(officialCatalog()); const stock = { action: 'swap', network: 'robinhood', inputAsset: 'USDG', outputAsset: 'TSLA', amount: '50' }, record = reviewed(stock); resetNetworkCatalogs();
+    const id = await singleRun(record, { flow: 'robinhood-swap', createdAt: ago(1).toISOString().replace('.000Z', '.999123Z') });
+    const report = await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect(report.deferred).toBe(1); expect(report.examined).toBeLessThan(200); expect(await ledger(id)).toBeUndefined();
+    // With the network's catalog it is decided: a Stock Token carries no fee. It is asked for once.
+    const asked: unknown[] = [];
+    try { await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async strategy => { asked.push(strategy); registerNetworkCatalog(officialCatalog()); return true; } }); } finally { resetNetworkCatalogs(); }
+    expect(asked).toEqual([{ network: 'robinhood' }]); expect((await ledger(id))?.state).toBe('NOT_APPLICABLE');
+  }, 15_000);
+  it('a token listed after the worker loaded its catalog: read again before anything is recorded, and recorded as unreadable only when the fresh one does not have it', async () => {
+    const text = await readFile(new URL('../../../../packages/action-registry/test/fixtures/ethereum-token-list-fixture.json', import.meta.url), 'utf8'), list = JSON.parse(text) as { tokens: { symbol: string }[] };
+    const full = parseEthereumTokenList(text, '2026-10-17T00:00:00Z'), older = parseEthereumTokenList(JSON.stringify({ ...list, tokens: list.tokens.map(token => token.symbol === 'LINK' ? { ...token, symbol: 'UNI', name: 'Uniswap', address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984' } : token) }), '2026-10-16T00:00:00Z');
+    registerNetworkCatalog(full); const id = await batchRun('COMPLETED', '113', '944000', { outputAsset: 'LINK' }), gone = await batchRun('COMPLETED', '114', '952000', { outputAsset: 'LINK' });
+    try {
+      resetNetworkCatalogs(); registerNetworkCatalog(older);
+      await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async () => false }); expect([await runRow(id), await runRow(gone)]).toEqual([undefined, undefined]);
+      let asked = 0;
+      await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async () => { if (asked++ === 0) registerNetworkCatalog(full); return true; } });
+      expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: null }); expect(await runRow(gone)).toMatchObject({ state: 'DUE', reason: null });
+      const removed = await batchRun('COMPLETED', '115', '960000', { outputAsset: 'LINK' }), recent = await batchRun('COMPLETED', '116', '968000', { outputAsset: 'LINK', createdAt: new Date(Date.now() - 4 * 60_000) }); resetNetworkCatalogs(); registerNetworkCatalog(older);
+      // A run of minutes ago: the loaded catalog may be a copy older than the token's listing, so nothing is recorded of it yet.
+      await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200, prepareCatalogs: async () => true });
+      expect(await runRow(recent)).toBeUndefined();
+      expect(await runRow(removed)).toMatchObject({ state: 'DUE', reason: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW' });
+    } finally { resetNetworkCatalogs(); }
   });
   it('item 3: the proof only on the steps (the group never reconciled), under a stored hash that no longer composes, is still recorded as attention', async () => {
     const id = await batchRun('FAILED', '104', '832000', { groupReconciled: false, staleHash: true });
