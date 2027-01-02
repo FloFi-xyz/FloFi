@@ -774,8 +774,8 @@ function figuresWritten(text: string, value: string, asset: string | null, netwo
   return [...withoutIdentifiers(text).matchAll(/(?:(us\$|r\$|[$€£]|(?<![\p{L}\d])(?:brl|eur|usd))\s*|(?<![\p{L}\d.,]))(\d(?:[\d.,]*\d)?)(?=(?:\s*(us\$|r\$|[$€£])(?![\p{L}\d]))?(?:\s*(\p{L}[\p{L}\d]*))?(?:\s+(\p{L}[\p{L}\d]*))?)/giu)].filter(match => amountReadings(match[2]!).includes(wanted))
     .map(([, before, , after, word, next]) => { const real = word?.toLowerCase() === 'real' && names(next); return { money: (real || !word ? null : fiatReference(word) ?? fiatReference(`${word} ${next ?? ''}`)) ?? signMoney(after) ?? signMoney(before), token: real || names(word) }; });
 }
-/** Whether the message writes this figure with the token's own name ("500 USDC"), wherever else it writes it. */
-export const writtenWithToken = (text: string, value: string, asset: string | null, network: CopilotNetwork | null, lexicon: readonly LexiconEntry[] = []): boolean => figuresWritten(text, value, asset, network, lexicon).some(({ token }) => token);
+/** How many times the message writes this figure with the token's own name ("500 USDC"). */
+export const writtenWithToken = (text: string, value: string, asset: string | null, network: CopilotNetwork | null, lexicon: readonly LexiconEntry[] = []): number => figuresWritten(text, value, asset, network, lexicon).filter(({ token }) => token).length;
 /** Whether the message writes this figure as dollars, wherever else it writes it. */
 export const writtenInDollars = (text: string, value: string): boolean => figuresWritten(text, value, null, null).some(({ money }) => money === 'USD');
 /** Whether an amount of this token is written only as another money ("R$ 500" of USDC). */
@@ -1751,7 +1751,7 @@ function planLiquidity(a: CopilotLiquidityAction, g: Grounding): Plan {
     if (deposits.has(symbol!)) reject('COPILOT_DUPLICATE_DEPOSIT', m.poolTokenOnce(pool.first, pool.second));
     // "The same tokens" carries the token names from a swap step (`asset:`); the amounts must still be the user's own words.
     needAsset(deposit.asset, g, 'liquidity', g.carried.has(`asset:${symbol}`) ? `asset:${symbol}` : `deposit:${symbol}`);
-    deposits.set(symbol!, amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${symbol}`));
+    deposits.set(symbol!, amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network }, 'liquidity', `deposit:${symbol}`));
   }
   // A percentage is offered only where FloFi reads a verified price for the pool: Orca, and on mainnet only on a surface that reads pools (the web
   // chat; a channel cannot); the Uniswap test pools take prices or ticks.
@@ -2041,7 +2041,7 @@ function planSolanaComposition(swapAction: CopilotSwapAction | null, a: CopilotL
     const symbol = pool.symbol(deposit.asset);
     if (!symbol) refuse(m.poolTokens(pool.first, pool.second));
     needAsset(deposit.asset, g, 'liquidity', g.carried.has(`asset:${symbol}`) ? `asset:${symbol}` : `deposit:${symbol}`);
-    const value = amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${symbol}`);
+    const value = amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network }, 'liquidity', `deposit:${symbol}`);
     if (symbol === bound) cap = value; else otherMax = value;
   }
   if (otherMax === null) return ask(['amount'], m.otherTokenMaximum(other, bound), [], other);
@@ -2078,7 +2078,7 @@ function planCatalogLiquidity(a: CopilotLiquidityAction, g: Grounding, network: 
   const tokens = a.deposits.map(deposit => {
     const token = catalogToken(deposit.asset, network, g, 'liquidity', `deposit:${deposit.asset}` as CarriedField, 'ERC20', notes);
     return { symbol: token.asset.symbol, address: token.asset.address, decimals: token.asset.decimals, ether: token.ether,
-      amount: amountOf(deposit.maxAmount, g, 'liquidity', `deposit:${deposit.asset}` as CarriedField) };
+      amount: amountOf(deposit.maxAmount, { ...g, spends: deposit.asset, spendsOn: a.network }, 'liquidity', `deposit:${deposit.asset}` as CarriedField) };
   });
   if (tokens[0]!.address === tokens[1]!.address) reject('COPILOT_DUPLICATE_DEPOSIT', m.poolTokenOnce(tokens[0]!.symbol, tokens[1]!.symbol));
   const fee = a.feeTier ?? null;

@@ -22,14 +22,16 @@ export const FUNDS_AMOUNT = /^(?!0+(?:\.0+)?$)\d{1,9}(?:\.\d{1,2})?$/;
 export const fundsAmountSaid = (amount: string, words: readonly string[]): boolean => { const wanted = canonicalDecimal(amount);
   return words.slice(-2).some(text => (text.match(/\d(?:[\d.,]*\d)?(?!\s*%)/g) ?? []).some(token => amountReadings(token).includes(wanted)) || spokenNumbers(text).some(number => !number.percent && number.value === wanted)); };
 
+/** Where the change of the plan stands among the other calls of its answer, in the text that holds them. */
+export const PLAN_HERE = '{"plan":true}';
 /** The purchase that another call of the same answer is, from that call's own closed fields (`CopilotEnvironment.beside`, in lower case), or null. */
-export type PurchaseBeside = { readonly amount: string | null; readonly currency: string | null; readonly network: string | null };
+export type PurchaseBeside = { readonly amount: string | null; readonly currency: string | null; readonly network: string | null; /** It was asked for after the change of the plan, which then is of what the wallet holds. */ readonly after: boolean };
 export function purchaseBeside(beside: string | undefined): PurchaseBeside | null {
-  for (const [text] of (beside ?? '').matchAll(/\{[^{}]*"area":"funds"[^{}]*\}/g)) {
+  for (const { 0: text, index } of (beside ?? '').matchAll(/\{[^{}]*"area":"funds"[^{}]*\}/g)) {
     let call: Readonly<Record<string, unknown>>;
     try { call = JSON.parse(text) as Readonly<Record<string, unknown>>; } catch { continue; }
     const field = (name: string) => typeof call[name] === 'string' ? call[name] as string : null, amount = field('amount');
-    if (call.op === 'add') return { amount: amount && FUNDS_AMOUNT.test(amount) ? canonicalDecimal(amount) : null, currency: field('currency'), network: field('network') };
+    if (call.op === 'add') return { amount: amount && FUNDS_AMOUNT.test(amount) ? canonicalDecimal(amount) : null, currency: field('currency'), network: field('network'), after: beside!.slice(0, index).includes(PLAN_HERE) };
   }
   return null;
 }

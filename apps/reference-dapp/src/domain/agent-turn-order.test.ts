@@ -40,6 +40,11 @@ describe('what needs an earlier step to be done', () => {
     // Half of another token, or a value they said, is of what they have.
     const swapOf = (fields: Record<string, unknown>) => steps([act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: null, ...fields } as never)]);
     expect(needs(funds('ADD'), swapOf({ share: { kind: 'PERCENT', value: '50' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'USD', value: '20' } }))).toBe(false); expect(needs(funds('ADD'), swapOf({ inputAsset: 'USDC', outputAsset: 'ETH', share: { kind: 'ALL' } }))).toBe(true);
+    // What is taken out of a deposit or lent, and what an earlier step pays for, needs no purchase. A pool that waits for its USDC does.
+    const pool = (deposits: readonly Record<string, unknown>[]) => steps([act.catalogLiquidity({ network: 'BASE', deposits, rangeUnit: 'FULL' } as never)]), eth = { asset: 'ETH', maxAmount: '0.1' };
+    for (const type of ['WITHDRAW', 'BORROW']) expect(needs(funds('ADD'), steps([act.lending(type, { network: 'BASE', asset: 'USDC' })]))).toBe(false);
+    expect(needs(funds('ADD'), steps([act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: '1' }), act.lending('SUPPLY', { network: 'BASE', asset: 'USDC' })]))).toBe(false);
+    expect(needs(funds('ADD'), pool([eth]))).toBe(true); expect(needs(funds('ADD'), pool([eth, { asset: 'USDC', maxAmount: '50' }]))).toBe(false);
   });
   it('a conversion of Bitcoin to their own wallet waits for the wallet that was not chosen; one to an address or a contact does not', () => {
     const wallet = account('manage_wallets', { op: 'SELECT', ref: 'Cold' }), convert = (to: Record<string, unknown> = {}) => guided({ action: 'BITCOIN_CONVERT', asset: 'USDC', network: 'BASE', amount: '0.01', amountUnit: 'BTC', ...to });

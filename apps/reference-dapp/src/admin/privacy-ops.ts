@@ -341,7 +341,7 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
 
 /**
  * ERASURE: deletes the subject's Support texts (reasons and notes about their executions, or written by them as an administrator) that no legal
- * hold covers. The audit skeleton, the execution records and lookup fingerprints are kept, and the result says so.
+ * hold covers, and their purchases with money that are over. The audit skeleton, the execution records and lookup fingerprints are kept, and the result says so.
  */
 export async function privacyErase(db: Database, tenantId: string, requestId: string, adminKey: Buffer | null, wallet: string | null): Promise<Record<string, unknown>> {
   return db.transaction(async tx => {
@@ -357,14 +357,16 @@ export async function privacyErase(db: Database, tenantId: string, requestId: st
     const scheduledPaymentPlansKept = plans ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM scheduled_payment_plans WHERE tenant_id=$1 AND owner_account=$2', [tenantId, s.account])).rows[0]!.n : 0;
     // A purchase under way stays: it is how its owner finds the payment again. That is one still looked for on the network, or not paid yet and touched in the last week, after which nothing follows it.
     // A hold over the whole tenant keeps them all.
-    const purchases = Boolean(s.account) && await rampOperations(tx), fiatPurchasesErased = purchases ? (await tx.query(`DELETE FROM ramp_operations t WHERE t.tenant_id=$1 AND t.wallet=$2 AND t.next_check_at IS NULL
-      AND (t.state NOT IN ('CREATED','AWAITING_PAYMENT','PROCESSING') OR t.updated_at < now() - interval '7 days')
+    const OVER = "t.next_check_at IS NULL AND (t.state NOT IN ('CREATED','AWAITING_PAYMENT','PROCESSING') OR t.updated_at < now() - interval '7 days')";
+    const purchases = Boolean(s.account) && await rampOperations(tx), fiatPurchasesErased = purchases ? (await tx.query(`DELETE FROM ramp_operations t WHERE t.tenant_id=$1 AND t.wallet=$2 AND ${OVER}
       AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=t.tenant_id AND h.released_at IS NULL AND h.scope='TENANT')`, [tenantId, s.account])).rowCount : 0;
+    // What is over and still here is there for the hold alone.
+    const fiatPurchasesKeptByLegalHold = purchases ? (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM ramp_operations t WHERE t.tenant_id=$1 AND t.wallet=$2 AND ${OVER}`, [tenantId, s.account])).rows[0]!.n : 0;
     const fiatPurchasesKept = purchases ? (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM ramp_operations WHERE tenant_id=$1 AND wallet=$2', [tenantId, s.account])).rows[0]!.n : 0;
     // Execution records — Bitcoin transfer runs included — are financial records and stay under retention; only Support texts about them are erased.
     const result = { supportTextsErased: deleted, keptByLegalHold: held, auditSkeletonRetained: true, executionRecordsNotInScope: true,
-      workflowRunRecordsNotInScope: true, deletedAttemptTombstonesRetained: true, lookupFingerprintsRetainedUntilQuarterKeyDestroyed: true, scheduledPaymentPlansErased, scheduledPaymentPlansKept, fiatPurchasesErased, fiatPurchasesKept };
-    await recordAudit(tx, tenantId, { actor: 'cli', kind: 'PRIVACY_ERASURE_APPLIED', outcome: 'OK', target: requestId, detail: { erased: deleted, keptByLegalHold: result.keptByLegalHold } });
+      workflowRunRecordsNotInScope: true, deletedAttemptTombstonesRetained: true, lookupFingerprintsRetainedUntilQuarterKeyDestroyed: true, scheduledPaymentPlansErased, scheduledPaymentPlansKept, fiatPurchasesErased, fiatPurchasesKept, fiatPurchasesKeptByLegalHold };
+    await recordAudit(tx, tenantId, { actor: 'cli', kind: 'PRIVACY_ERASURE_APPLIED', outcome: 'OK', target: requestId, detail: { erased: deleted, keptByLegalHold: result.keptByLegalHold + fiatPurchasesKeptByLegalHold } });
     await complete(tx, tenantId, requestId, result);
     return { requestId, ...result };
   });

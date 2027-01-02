@@ -208,12 +208,15 @@ admin-cli.ts privacy-complete  --tenant default --request <dsr_…> --code CORRE
 A data-subject request stores the wallet only as a keyed fingerprint; the operator re-supplies the wallet for access or erasure and the CLI checks
 it against that fingerprint. **Access** lists the subject's execution runs (counts by flow), their workflow runs (counts by state and step count —
 single cards write workflow runs once 0032 is active), the tombstones of single-card attempts they deleted under 0033 (run id, shape, final state,
-created and deleted times), the Support texts about them (matched by run id, approval handoff id or incident), and the lookups that
+created and deleted times), the Support texts about them (matched by run id, approval handoff id or incident), their purchases with money
+(counts by state, once 0053 is active), and the lookups that
 matched the wallet under every quarter key that still exists (and the v1 key) — quarters whose key was destroyed can no longer be matched, as
 intended. **Correction** is an added correcting note (notes are append-only) recorded with `privacy-complete`. **Erasure** deletes the subject's
 Support texts not under a hold — about their execution runs (including runs they purged), workflow runs (including single-card attempts they
 deleted under migration 0033, found through its tombstone) and delegated executions, or written by them as an administrator; it keeps the audit skeleton, execution and workflow-run records, the permanent tombstones of deleted attempts and lookup fingerprints (those become unlinkable when their
-quarter key is destroyed) and says so in its result. A rejected request (for example `LEGAL_RETENTION_PURPOSE`) records its code. There is no
+quarter key is destroyed) and says so in its result. It also deletes their
+purchases with money that are over. One still under way is kept, because it is how its owner finds the payment again, and a tenant hold keeps them all: `fiatPurchasesKeptByLegalHold` above
+zero asks for a new request once the hold is released. A rejected request (for example `LEGAL_RETENTION_PURPOSE`) records its code. There is no
 "delete all history" control anywhere. The activation and approval references must name the approval they rest on (counsel or owner decision).
 Database backups (Neon point-in-time recovery) keep deleted text and destroyed keys until the backup window passes.
 

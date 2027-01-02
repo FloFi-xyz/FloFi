@@ -80,7 +80,7 @@ export function createRampService(deps: RampDeps) {
     /** Looks on the network for the confirmed payments of an account that are due, each at its own time. It takes seconds, so nobody waits for it: the next list has what it found. */
     async settle(accountId: string): Promise<void> {
       // What this process cannot search is left to the one that can: a read that fails here would only put off the next.
-      const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId, reader.blind);
+      const due = await store.due(now(), SETTLED_AT_ONCE, LEASE_MS, accountId, reader.blind).catch((cause: unknown) => { log('ramp.settle_failed', { code: codeOf(cause) }); return []; });
       await Promise.all(due.map(o => settleRamp(deps, o).catch((cause: unknown) => { log('ramp.settle_failed', { operation: o.operationId, code: codeOf(cause) }); })));
     },
     /** What can be bought here and the purchases of an account, as they are written down. */
@@ -134,6 +134,6 @@ export async function sweepRamps(deps: Pick<RampDeps, 'store' | 'reader' | 'now'
   await store.lapse(at, new Date(at.getTime() - CREATED_TTL_MS), new Date(at.getTime() - AWAITING_TTL_MS), new Date(at.getTime() - PROCESSING_TTL_MS));
   let told = 0;
   // A message waits for a channel that answers, for a day. One without a chat to go to has nobody to wait for.
-  for (const o of tell ? await store.untold(new Date(at.getTime() - 86_400_000), 20) : []) if (await tell!(o).catch(() => false)) { await store.told(o.operationId, now()); told++; }
+  for (const o of tell ? await store.untold(new Date(at.getTime() - 86_400_000), 20) : []) if (await tell!(o).catch((cause: unknown) => { log('ramp.notification_failed', { operation: o.operationId, code: codeOf(cause) }); return false; })) { await store.told(o.operationId, now()); told++; }
   return { read, told };
 }

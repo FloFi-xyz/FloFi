@@ -30,14 +30,22 @@ const shown = (ref: AccountRef | undefined): boolean => ref === undefined || 'wh
 const onCanvas = (part: TurnPart): boolean => { const asked = account(part); return asked?.area === 'PLANS' && (asked.op === 'SAVE' || (asked.op === 'RENAME' || asked.op === 'DUPLICATE' || asked.op === 'PREPARE') && shown(asked.ref)); };
 /** An automation that repeats the plan as it is when it is asked for. */
 const repeats = ({ step }: TurnPart): boolean => step.kind === 'ASK' && step.ask.kind === 'AUTOMATIONS' && step.ask.asked.op === 'PROPOSE' && step.ask.asked.rules.some(rule => rule.kind === 'RECURRING_PLAN');
-/** A new step that says no amount of what was to be bought: after a purchase, it is of that. */
-const takesWhatCame = (part: TurnPart, { asset }: FundsAsk): boolean => {
-  const asked = guided(part), intent = part.step.kind === 'PLAN' ? part.result.intent as CopilotIntentV2 | null : null, 
-    spent = (token: string | null): boolean => !token || (asset ? token.toLowerCase() === asset.toLowerCase() : mayDeliver(null, token, null)),
-    open = (action: CopilotAction, at = 0): boolean => { const typed = part.result.typed?.steps?.[at]; return action.type === 'LIQUIDITY' ? action.deposits.length === 0 : action.amount === null && !typed?.worth && !typed?.ofStep && spent(inputAssetOf(action)); };
+/** What a step leaves in the wallet for the next one. */
+const delivers = (action: CopilotAction): string | null => action.type === 'SWAP' ? action.outputAsset : action.type === 'BRIDGE' ? action.outputAsset ?? action.asset : action.type === 'WITHDRAW' || action.type === 'BORROW' ? action.asset : null;
+/** A new step that takes from the wallet, without saying how much, what was to be bought: after a purchase, it is of that. One paid by an earlier step of the same request is not. */
+function takesWhatCame(part: TurnPart, { asset }: FundsAsk): boolean {
+  const asked = guided(part), { intent: raw, typed } = part.result, intent = part.step.kind === 'PLAN' ? raw as CopilotIntentV2 | null : null, goal = intent?.kind === 'GOAL' ? intent.goal : null;
   if (asked) return places(part) && !('amount' in asked && asked.amount) && !('collateral' in asked && asked.collateral);
-  return intent?.kind === 'ACTION' || intent?.kind === 'INSERT' ? open(intent.action) : intent?.kind === 'COMPOSITION' ? intent.actions.some(open) : intent?.kind === 'GOAL' && intent.goal.source.amount === null && !part.result.typed?.goal?.worth && spent(intent.goal.source.asset);
-};
+  const same = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase(), bought = (token: string | null): boolean => !token || (asset ? same(token, asset) : mayDeliver(null, token, null));
+  const open = (action: CopilotAction, at: number, all: readonly CopilotAction[]): boolean => {
+    if (action.type === 'WITHDRAW' || action.type === 'BORROW') return false;
+    // A pool with one side said still waits for the other, which may be what was to be bought.
+    if (action.type === 'LIQUIDITY') { const said = action.deposits.filter(({ maxAmount }) => maxAmount !== '0'); return said.length < 2 && !said.some(deposit => bought(deposit.asset)); }
+    const token = inputAssetOf(action), step = typed?.steps?.[at];
+    return action.amount === null && !step?.worth && !step?.ofStep && bought(token) && !all.slice(0, at).some(earlier => { const left = delivers(earlier); return Boolean(token && left && same(left, token)); });
+  };
+  return intent?.kind === 'ACTION' || intent?.kind === 'INSERT' ? open(intent.action, 0, []) : intent?.kind === 'COMPOSITION' ? intent.actions.some(open) : goal !== null && goal.source.amount === null && !typed?.goal?.worth && bought(goal.source.asset);
+}
 /** The contacts a conversation mentioned, in the order a model numbers them (`recipientMasks`). */
 export type TurnContacts = readonly Pick<SavedRecipient, 'id' | 'label'>[];
 /** Said in a way that may mean any of them: "the last one", "the second", a mark with no number. */

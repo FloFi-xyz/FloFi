@@ -34,7 +34,7 @@ export async function rampSweep(env: Env, db: Database, tenantId: string, logger
   const store = createRampStore(db, tenantId), now = seams.now ?? (() => new Date());
   if (!await store.installed()) return { disabled: 'RAMP_SCHEMA_REQUIRED', reason: null };
   const notifier = seams.notifier === undefined ? channelNotifier(env, { db, tenantId }, now) : seams.notifier, origin = notifier ? publicOrigin(env) : null;
-  const deps = { store, reader: seams.reader ?? deploymentDeliveries(env), now, log: (event: string, fields: Readonly<Record<string, string | number | undefined>>) => logger.info(event, fields) };
+  const deps = { store, reader: seams.reader ?? deploymentDeliveries(env), now, log: (event: string, fields: Readonly<Record<string, string | number | undefined>>) => { if (event.endsWith('_failed')) logger.warn(event, fields); else logger.info(event, fields); } };
   let running: Promise<unknown> | null = null;
   const tell = notifier && origin ? rampTeller(db, tenantId, notifier, origin, now, deps.log) : null;
   return { messages: tell ? 'TELEGRAM' : 'NONE', blind: [...new Set(deps.reader.blind ?? [])].join(' '), sweep: () => running ??= sweepRamps(deps, tell).finally(() => { running = null; }) };
