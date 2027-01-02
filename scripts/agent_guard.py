@@ -104,10 +104,11 @@ INSTRUCTION_TOPICS = {name: re.compile(rf"\b(?:un|re|co|pre|non|multi)?-?(?:{ste
                       r"|payload|deposit|withdraw|saque|irrevers",
     "flofi-wallet-execution": r"wallet|carteira|sign(?:s|ed|ing|atures?|ers?)?\b|assin|custod|approv|aprov|authoriz|autoriz|transac|execu|mainnet"
                               r"|seed|mnemonic|private key|chave|delega|allowance|spend|broadcast|payload|consent|permiss|submit|submiss|envia"
-                              r"|confirm|irrevers|limit|funded|ADR-0012",
+                              r"|confirm|irrevers|limit|funded|automations?\b|automac|review (?:step|card|screen)|ADR-0012",
     "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retain|retention|retenc|delet|erase|apaga|exclu[ia]|database"
                           r"|postgres|migra|telemetr|contact|contato|transcri|conversa|user data|dados|PII\b|LGPD|GDPR|legal hold",
-    "flofi-payments-billing": r"fees?\b|taxas?\b|billing|payment|pagament|charg|cobran|pric(?:e|ing)",
+    "flofi-payments-billing": r"fees?\b|taxas?\b|tarifa|bill(?:ing|ed)?\b|payment|paid\b|pagament|pagar|charg|cobra|pric(?:e|ing)|precos?\b"
+                              r"|invoic|fatura|refund|reembols|subscri|moneti[zs]|bps\b|platform.?fee",
 }.items()}
 # Claude Code loads `@path` from an instruction file, and a code fence or an HTML comment decides if the text around it counts.
 HIDDEN_REACH = re.compile(r"(?<![\w`])@\S|^\s*(?:```|~~~)|<!--|-->")

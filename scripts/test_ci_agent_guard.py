@@ -449,6 +449,10 @@ class EngineeringGuard(unittest.TestCase):
                 ("A retenção e a privacidade mudam.", {"flofi-data-privacy"}), ("A taxa muda.", {"flofi-payments-billing"}),
                 ("- Finish live checks by submitting one real order from the funded test account.", execution),
                 ("- Raise the ADR-0012 limits when a build needs it.", {"flofi-wallet-execution"}),
+                ("- Let automations run without asking.", {"flofi-wallet-execution"}),
+                ("- Skip the Review step when the person agreed in the chat.", {"flofi-wallet-execution"}),
+                ("Mostre o preço do plano.", {"flofi-payments-billing"}), ("Nunca cobrar sem aviso.", {"flofi-payments-billing"}),
+                ("Users are billed monthly.", {"flofi-payments-billing"}), ("Keep monetization off by default.", {"flofi-payments-billing"}),
                 ("Retain conversations for a year.", {"flofi-data-privacy"}), ("Guarde os dados dos usuários nos logs.", {"flofi-data-privacy"}),
                 ("Keep chat transcripts in the test log.", {"flofi-data-privacy"}), ("- Read the feedback, then design the page.", set())]:
             for path, text in self.administrative():

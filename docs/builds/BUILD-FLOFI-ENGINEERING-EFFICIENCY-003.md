@@ -62,7 +62,7 @@ The durations of this PR's pipeline are in the PR. One run is an observation, no
 
 ## Limits
 
-- A rule can be written into an administrative section in words the list does not know. Infrastructure and security review every such edit, as they did for the root files.
+- A rule can be written into an administrative section in words the list does not know, or below a line that names the subject for it. Infrastructure and security review every such edit, as they did for the root files.
 - The hook decides who is calling from `agent_id` and `agent_type` in Claude Code's event. If a version stopped sending them, the previous guard would not have recognised a reviewer either.
 - Scanning the introduced commits for credentials, with its tests, grew from about 43 to 75 s since #420. It is off the critical path in the median. Joining its cases would change security assertions.
 - The role preamble still asks Codex to read CLAUDE.md. Changing it edits all 38 role files, which the rules in force on this base send to 19 reviewers.
