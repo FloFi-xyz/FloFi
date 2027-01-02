@@ -13,27 +13,32 @@ dependency, migration, hosted setting, runner or parallelism change. Guides: [CI
 
 ## P01. Review selection
 
-Required reviewers for one administrative edit, from `agent_guard.py impact`:
+Required reviewers for one edit, from `agent_guard.py impact`:
 
 | Change | Before | After |
 | --- | --- | --- |
-| `apps/reference-dapp/AGENTS.md` or `CLAUDE.md` | 19 | 2 |
-| Shared text of the 19 roles, or of their generated twins | 19 | 2 |
-| `agent_guard.py`, the Claude hook or settings, browser timings | 4 | 2 |
-| Tests of that tooling | 4 or 5, and up to 11 optional | 2 |
-| Root `AGENTS.md`, `CLAUDE.md`, scope guard | 2 | 2, and the specialist of each authority the changed lines name |
-| `AGENTS.override.md`, `CLAUDE.local.md` | 0 | as any instruction file |
-| CircleCI configuration, secret scanner, Dockerfile | 4 | 4 |
-| Product sources and suites | unchanged | unchanged |
+| The Next.js block of `apps/reference-dapp/AGENTS.md` | 19 | 2 |
+| Any other text of a nested `AGENTS.md` or `CLAUDE.md` | 19 | 6 |
+| Shared text of the 19 roles, or of their generated twins | 19 | 6 |
+| Claude hook and settings, browser timings, agent probes | 4 | 2 |
+| Tests of the hook and of Agent Evolution | 4 | 2 |
+| Tests of `agent_guard.py` | 5, and 11 optional | 4 |
+| Administrative sections of `AGENTS.md`, `CLAUDE.md` and the scope guard | 2 | 2, and the specialist of an authority a line names |
+| Their other sections (product, AI authority, review, safety) | 2 | 6 |
+| `AGENTS.override.md`, `CLAUDE.local.md` | 0 | 6 |
+| `agent_guard.py`, CircleCI configuration, secret scanner, Dockerfile | 4 | 4 |
+| Every other maintained source, and the 1,237 product suites | unchanged | unchanged (compared one by one) |
 
-The two are flofi-infrastructure-ci and flofi-security. An instruction line about money, wallets, approval, privacy, isolation or billing, added or removed, adds its
-specialist. An import, a link or unreadable text selects all 19.
+Two are flofi-infrastructure-ci and flofi-security. Six adds workflow, wallet execution, data privacy and billing. An import, a code fence, a comment, a link or
+unreadable text selects all 19. The first version recognised authority by its words, and two reviewers showed sentences it missed in silence. Now only text
+known to be administrative is narrowed, so an unknown sentence asks more people, never fewer.
 
-- **Hook.** The PreToolUse guard ran Python for every call and blocked the main session when Python or the hook file failed. The main session no longer
-  depends on either (37 ms to 4 ms per call on the development machine). A subagent's call is still refused whenever the guard cannot answer.
+- **Hooks.** The PreToolUse guard ran Python for every call and blocked the main session when Python or the hook file failed. The main session no longer
+  depends on either (37 ms to 4 ms per call on the development machine). A subagent's call is refused whenever the guard cannot answer. Recording can no
+  longer hold a subagent that is finishing.
 - **Codex.** `agent_guard.py review`, which AGENTS.md asks of both, stopped without a Claude session. It now lists the reviewers as `not-observed`, and `--strict` still fails.
 - **Evidence that binds.** The guide asked main to hand diffs over in an untracked folder, and any untracked file marked the reviewed commit as unclean, so no review
-  could ever be bound to it. `.flofi-review/` is now the one folder left out of that state. `check` refuses it until it is deleted.
+  could be bound to it. Files in `.flofi-review/` named after the current commit are now left out of that state. Anything else there still counts.
 - **Less paperwork.** No local Agent Evolution run or disposition for a PR without a finding: CircleCI publishes the report.
 
 ## P02. CI time
@@ -58,7 +63,8 @@ The durations of this PR's pipeline are in the PR. One run is an observation, no
 
 ## Limits
 
-- The topic words are a list. They can only add reviewers to infrastructure and security, which see every instruction edit.
+- A rule can be written into an administrative section in words the list does not know. Infrastructure and security review every such edit, as they did for the root files.
+- `docs/adr/ADR-0012-automation-wallets.md`, which limits automation wallets, selects no reviewer, as before. Changing that is a decision for the owner.
 - The hook decides who is calling from `agent_id` and `agent_type` in Claude Code's event. If a version stopped sending them, the previous guard would not have recognised a reviewer either.
 - Scanning the introduced commits for credentials, with its tests, grew from about 43 to 75 s since #420. It is off the critical path in the median. Joining its cases would change security assertions.
 - The role preamble still asks Codex to read CLAUDE.md. Changing it edits all 38 role files, which the rules in force on this base send to 19 reviewers.

@@ -62,7 +62,7 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 - The unit and PostgreSQL suites run as two Vitest shards each (`parallelism: 2`). `vitest.config.ts` starts the one unit file that runs for
   minutes first; Vitest's size order started it last, with three workers idle.
 - `governance_lite.py` skips a secret pattern on a file that lacks a text every match needs (23 to 5 seconds, in governance and in the build).
-- Browser job 1 carries the critical tier (428 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
+- Browser job 1 carries the critical tier (440 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
   Twelve shards bring the average job to the same length. More shards would only add setup time.
 
 BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md)) measured 34 pipelines. A normal one takes about 15.3
@@ -242,7 +242,7 @@ Each of these failed a certification or was going to:
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
 | Checkout limit | Use `checkout` in place of `checkout-revision` in `prepare-workspace` and `certification`, and drop `CheckoutDownload` from `scripts/test_ci_optimization.py`. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
-| Build cache | Remove the `turbopackFileSystemCacheForBuild` condition from `apps/reference-dapp/next.config.ts`. |
+| Build cache | Remove the `turbopackFileSystemCacheForBuild` condition from `apps/reference-dapp/next.config.ts`, and its test in `scripts/test_ci_optimization.py`. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
 ## Local credential scanning

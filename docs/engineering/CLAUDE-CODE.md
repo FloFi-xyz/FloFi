@@ -19,8 +19,9 @@ No Claude file lists owned paths. The main session runs
 report to the specialist, which can also Read `docs/engineering/coverage.json`.
 The read guard refuses paths outside the repository and Git-ignored ones. Write the
 focused diff (`git diff -U2 origin/main -- <paths>`) to `.flofi-review/` in the
-repository, name the files in the prompt and delete the folder before staging (`check` refuses it). It is the one
-untracked folder that leaves the reviewed commit clean, so a review stays bound to it. A
+repository, named after the commit it shows (`$(git rev-parse --short=12 HEAD)-security.diff`, or `.json` for a domain report). Name the files in
+the prompt and delete the folder before staging (`check` refuses it). Only the current commit's files leave it clean for the
+ledger: after another commit, write them again. A
 specialist without a readable diff reads whole specs instead, at many times the cost.
 
 With `--base` the report is focused on the change: `selectedBecause`, `tier`, the
@@ -48,15 +49,15 @@ the previous and new reviewers plus infrastructure.
 Instruction files (AGENTS.md, CLAUDE.md, their override and local forms, in any folder, and docs/SCOPE_GUARD.md) are compared with the base
 too, whether root or nested:
 
-| Changed lines | Reviewers |
+| Changed lines, added or removed | Reviewers |
 | --- | --- |
-| Any | flofi-infrastructure-ci and flofi-security (`governance change`) |
-| Name financial, wallet or approval, privacy or isolation, or billing matters, added or removed, in English or Portuguese (`INSTRUCTION_TOPICS`) | Also flofi-workflow, flofi-wallet-execution, flofi-data-privacy or flofi-payments-billing |
-| Add, change or remove an `@import`, or the text cannot be read (a link, another encoding, no base) | Every module, with the reason `instruction fallback:` |
+| Only administrative text: the sections in `ADMINISTRATIVE_SECTIONS` (AGENTS.md "UX Copy", "Work" and "Validate", CLAUDE.md, the scope guard's "Checks and history") and the block `next dev` writes into an application's AGENTS.md | flofi-infrastructure-ci and flofi-security, and the specialist of an authority a line names (`INSTRUCTION_TOPICS`, English and Portuguese) |
+| Anything else: another or new section, a heading, any other nested text | Also every authority reviewer: flofi-workflow, flofi-wallet-execution, flofi-data-privacy and flofi-payments-billing |
+| An `@import`, a code fence, an HTML comment, or text that cannot be read (a link, another encoding, no base) | Every module, with the reason `instruction fallback:` |
 
-The words are wide on purpose and only add reviewers. Ask another specialist when the text concerns a domain no word names.
-A change to what all 19 roles share (the Codex preamble, or the generated text of the twins) is one governance change under the same
-table (`shared role contract`). A role whose own name, description or specialty changed, or a twin that is not the generated one,
+Safety does not rest on the words: they only add reviewers to administrative text. Ask another specialist when the text concerns its domain.
+What all 19 roles share (the Codex preamble, or the generated text of the twins) counts as "anything else" once, not as 19 role changes
+(`shared role contract`). A role whose own name, description or specialty changed, or a twin that is not the generated one,
 is still reviewed by its domain.
 See [selection and handoffs](README.md#ownership-and-review).
 
@@ -156,7 +157,7 @@ rm -f "$stream"
 ## Read-only guard
 
 A small shell command runs on every PreToolUse (`onFailure: block`). An event without `agent_id` or `agent_type` is the main session's
-and goes on at once. Any other event goes to `.claude/hooks/flofi_agent_hooks.py guard` (`python3 -I`), which ignores non-FloFi agents. For any agent
+and goes on at once. Any other event goes to `.claude/hooks/flofi_agent_hooks.py guard` (`python3 -I`), and the call is refused (exit 2) when that cannot answer. The guard ignores non-FloFi agents. For any agent
 named `flofi-*` it denies every tool except Read and the report hand-back below, and
 allows a Read only when the path:
 
@@ -183,7 +184,7 @@ path; a `..` that stays inside the repository is an ordinary repository Read.
 Any internal guard error or unreadable hook input is an explicit deny. On 2.1.314,
 `onFailure: block` was also verified to block a guard that is missing, exits 1 or
 times out. A broken guard therefore blocks every subagent, and a session started with `--agent`. The main session does not
-depend on Python or on the hook file, so it can restore them from Git.
+depend on Python or on the hook file, so it can restore them from Git. The recording hooks never fail: without them nothing is recorded.
 
 Limits: hooks are skipped with `--bare`, `disableAllHooks` or an untrusted
 interactive folder; the frontmatter `tools: Read` and `disallowedTools` still leave

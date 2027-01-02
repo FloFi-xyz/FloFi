@@ -82,7 +82,7 @@ def assess(root, base, today, upstream=None):
     changed_sources = sorted(changed & (sources.keys() | prior_sources.keys()))
     capabilities = sorted(path for path in changed if guard.maintained(path) and CAPABILITY_PATH.search(path))
     tests = sorted(path for path in changed if path in suites or path in prior_suites or REGRESSION_PATH.search(path))
-    docs = sorted(path for path in changed if path in ENGINEERING_INSTRUCTIONS
+    docs = sorted(path for path in changed if path in ENGINEERING_INSTRUCTIONS or guard.is_instruction(path)
                   or path.startswith(ENGINEERING_DOCS) and path.endswith(".md"))
     roles = sorted(path for path in changed if path.startswith((".codex/agents/", ".claude/agents/")))
     skill_files = sorted(path for path in changed if path.startswith("skills/"))

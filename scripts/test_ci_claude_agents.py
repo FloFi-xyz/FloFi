@@ -363,10 +363,14 @@ class LifecycleLedger(Repository):
         git("commit", "-qm", "x")
         self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
         (self.root / hooks.HANDOFF).mkdir()
-        (self.root / hooks.HANDOFF / "security.diff").write_text("diff\n")
+        head = hooks.worktree_state(self.root)["head"][:12]
+        for name in (f"{head}-security.diff", f"{head}-security.json"):
+            (self.root / hooks.HANDOFF / name).write_text("diff\n")
         self.assertIs(hooks.worktree_state(self.root)["dirty"], False)
-        self.assertIsNone(self.guard("Read", file_path=f"{hooks.HANDOFF}/security.diff"))
-        for path in (f"{hooks.HANDOFF}-2/a.diff", f"src/{hooks.HANDOFF}/a.diff", "src/new.ts"):  # only that one folder
+        self.assertIsNone(self.guard("Read", file_path=f"{hooks.HANDOFF}/{head}-security.diff"))
+        # Only this commit's hand-off: one of another commit, instructions in the folder or any other file leave the state unclean.
+        for path in (f"{hooks.HANDOFF}/{'f' * 12}-security.diff", f"{hooks.HANDOFF}/security.diff", f"{hooks.HANDOFF}/CLAUDE.md",
+                     f"{hooks.HANDOFF}/{head}-rules.md", f"{hooks.HANDOFF}-2/{head}-a.diff", f"src/{hooks.HANDOFF}/{head}-a.diff", "src/new.ts"):
             with self.subTest(path=path):
                 (self.root / path).parent.mkdir(exist_ok=True)
                 (self.root / path).write_text("x\n")
@@ -471,15 +475,14 @@ class ProjectWiring(unittest.TestCase):
             for group in groups:
                 for hook in group["hooks"]:
                     self.assertEqual(hook["type"], "command")
-                    if event != "PreToolUse":
-                        self.assertEqual((hook["command"], hook["args"]), ("python3", ["-I", script, "record"]))
+                    self.assertEqual((hook["command"], hook["args"][0], hook["args"][-1]), ("sh", "-c", script))
+                    self.assertIn("guard || exit 2" if event == "PreToolUse" else "record 2>/dev/null || exit 0", hook["args"][1])
         guard = settings["hooks"]["PreToolUse"][0]
         self.assertEqual((guard["matcher"], guard["hooks"][0]["onFailure"]), ("*", "block"))
-        self.assertEqual((guard["hooks"][0]["command"], guard["hooks"][0]["args"][0], guard["hooks"][0]["args"][-1]), ("sh", "-c", script))
 
 
 class GuardDispatch(unittest.TestCase):
-    """The PreToolUse command exactly as the settings hold it. Any exit but 0 blocks the call (`onFailure: block`)."""
+    """The hook commands exactly as the settings hold them. Exit 2 blocks a PreToolUse call, whatever `onFailure` says."""
 
     MAIN = {"session_id": SESSION, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}
 
@@ -489,13 +492,14 @@ class GuardDispatch(unittest.TestCase):
         self.shell_only.mkdir()
         for name in ("sh", "cat"):
             (self.shell_only / name).symlink_to(shutil.which(name))
-        self.hook = json.loads((HOOK.parents[1] / "settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.hooks = json.loads((HOOK.parents[1] / "settings.json").read_text())["hooks"]
 
-    def run_hook(self, event, root=HOOK.parents[2], path=None):
-        args = [arg.replace("${CLAUDE_PROJECT_DIR}", str(root)) for arg in self.hook["args"]]
+    def run_hook(self, event, root=HOOK.parents[2], path=None, name="PreToolUse"):
+        hook = self.hooks[name][0]["hooks"][0]
+        args = [arg.replace("${CLAUDE_PROJECT_DIR}", str(root)) for arg in hook["args"]]
         env = {**os.environ, "FLOFI_AGENT_TELEMETRY": "off", **({"PATH": str(path)} if path else {})}
-        return subprocess.run([self.hook["command"], *args], input=event if isinstance(event, str) else json.dumps(event), text=True,
-                              capture_output=True, timeout=15, env=env)
+        return subprocess.run([hook["command"], *args], input=event if isinstance(event, str) else json.dumps(event), text=True,
+                              capture_output=True, timeout=hook["timeout"], env=env)
 
     def broken(self):
         return {"no hook file": {"root": "/nonexistent"}, "no python": {"path": self.shell_only}}
@@ -520,7 +524,17 @@ class GuardDispatch(unittest.TestCase):
                               {**identity, **self.MAIN, "tool_name": tool, "tool_input": tool_input}):
                     for case, where in self.broken().items():
                         with self.subTest(identity=identity, tool=tool, case=case):
-                            self.assertNotEqual(self.run_hook(event, **where).returncode, 0)
+                            self.assertEqual(self.run_hook(event, **where).returncode, 2)
+
+    def test_recording_never_holds_a_session_or_a_finishing_subagent(self):
+        # Python exits 2 when it cannot open its script, and a SubagentStop hook that exits 2 keeps the subagent from stopping.
+        for name in self.hooks.keys() - {"PreToolUse"}:
+            event = {"session_id": SESSION, "hook_event_name": name, "agent_type": "Explore", "agent_id": "a1", "tool_name": "Bash"}
+            for case, where in {"healthy": {}, **self.broken()}.items():
+                for body in (event, "", "{broken"):
+                    with self.subTest(event=name, case=case, body=str(body)[:8]):
+                        result = self.run_hook(body, name=name, **where)
+                        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
     def test_a_working_guard_still_decides_every_reviewer_call(self):
         reviewer = {**self.MAIN, "agent_type": "flofi-security", "agent_id": "a1"}

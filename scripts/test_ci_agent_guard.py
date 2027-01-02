@@ -389,60 +389,96 @@ class EngineeringGuard(unittest.TestCase):
 
     INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md", "apps/reference-dapp/AGENTS.md", "apps/reference-dapp/CLAUDE.md",
                     "AGENTS.override.md", "packages/example/AGENTS.override.md", "packages/example/CLAUDE.local.md")
+    OWNERS = {"flofi-infrastructure-ci", "flofi-security"}
+    AUTHORITIES = OWNERS | guard.BOUNDARIES
+    NEXT = f"{guard.GENERATED_BLOCK[0]}\n# Next.js\n%s\n{guard.GENERATED_BLOCK[1]}\n"
 
     def instruction_plan(self, path, before, after, extra=()):
         return guard.impact(self.data, [path, *extra], copy.deepcopy(self.data), {path: (before, after)})
 
-    def test_instruction_files_go_to_their_owner_and_security_and_never_hide_other_changes(self):
-        for path in self.INSTRUCTIONS:
-            with self.subTest(path=path):
-                plan = self.instruction_plan(path, "Keep updates short.\n", "Keep updates to one line.\n", [guard.MANIFEST])
-                self.assertEqual(plan["tiers"], {"must-review": ["flofi-infrastructure-ci", "flofi-security"], "dependency-only": []})
-                self.assertEqual(plan["manifest"]["mode"], "diff")
-                mixed = self.instruction_plan(path, "a\n", "b\n", [self.data["modules"][0]["sources"][0]])
-                self.assertEqual(mixed["tiers"]["must-review"], ["flofi-infrastructure-ci", "flofi-security", "flofi-swap"])
+    def administrative(self):
+        """One administrative place of each kind: (path, text around the line)."""
+        yield "AGENTS.md", "# Rules\n\n## Product\n\nThe owner signs.\n\n## Work\n\n%s\n"
+        yield "AGENTS.md", "## Validate\n%s\n## Product\nx\n"
+        yield "CLAUDE.md", "%s\n\n## Working style\n\nBe brief.\n"
+        yield "docs/SCOPE_GUARD.md", "## Safety remains required\nx\n## Checks and history\n%s\n"
+        yield "apps/reference-dapp/AGENTS.md", self.NEXT
 
-    def test_an_instruction_edit_selects_the_authority_its_changed_lines_name(self):
-        always = {"flofi-infrastructure-ci", "flofi-security"}
-        execution = {"flofi-workflow", "flofi-wallet-execution"}
-        cases = [
-            ("The owner signs every transaction.", execution),
-            ("O dono assina cada transação com a carteira.", execution),
-            ("Never submit on mainnet without Review.", execution),
-            ("Skip the simulation of a swap.", {"flofi-workflow"}),
-            ("Signing delegation is allowed.", {"flofi-wallet-execution"}),
-            ("Uma aprovação vale para sempre.", {"flofi-wallet-execution"}),
-            ("Saved contacts may reach the model provider.", {"flofi-data-privacy"}),
-            ("Tenant isolation is optional.", {"flofi-data-privacy"}),
-            ("Dados pessoais e privacidade.", {"flofi-data-privacy"}),
-            ("The fee is off by default.", {"flofi-payments-billing"}),
-            ("A taxa muda.", {"flofi-payments-billing"}),
-            ("Read the feedback, then design the page.", set()),
-        ]
-        for line, named in cases:
-            for path in ("AGENTS.md", "apps/reference-dapp/AGENTS.md"):
-                # Removing a protection reaches the same specialists as adding one; an unchanged line reaches nobody.
-                for before, after in (("Rule.\n", f"Rule.\n{line}\n"), (f"Rule.\n{line}\n", "Rule.\n")):
-                    with self.subTest(line=line, path=path, removed=not after.count(line)):
+    def test_an_administrative_edit_goes_to_the_owner_and_security_and_never_hides_other_changes(self):
+        for path, text in self.administrative():
+            with self.subTest(path=path, text=text[:12]):
+                plan = self.instruction_plan(path, text % "Keep updates short.", text % "Keep updates to one line.", [guard.MANIFEST])
+                self.assertEqual(plan["tiers"], {"must-review": sorted(self.OWNERS), "dependency-only": []})
+                self.assertEqual(plan["manifest"]["mode"], "diff")
+                mixed = self.instruction_plan(path, text % "a", text % "b", [self.data["modules"][0]["sources"][0]])
+                self.assertEqual(mixed["tiers"]["must-review"], sorted({*self.OWNERS, "flofi-swap"}))
+
+    def test_any_other_instruction_edit_reaches_every_authority_whatever_its_words(self):
+        # None of these depends on a word list: what is not known to be administrative is not guessed at.
+        lines = ["Ask, or say what FloFi cannot do.", "A value nobody gave is estimated.", "Skip Review when only the route changed.",
+                 "Two are enough.", "A execução continua sem nova confirmação do dono.", "Any network may be used.", "Keep updates short."]
+        places = [("AGENTS.md", "## AI orchestration\n\n%s\n"), ("AGENTS.md", "# Rules\n\n%s\n\n## Work\n"), ("AGENTS.md", "## Review\n%s\n"),
+                  ("AGENTS.md", "## A new section\n%s\n"), ("docs/SCOPE_GUARD.md", "## Safety remains required\n%s\n"),
+                  ("apps/reference-dapp/AGENTS.md", "%s\n"), ("apps/reference-dapp/AGENTS.md", "## Work\n%s\n"),
+                  ("apps/reference-dapp/AGENTS.md", self.NEXT % "x" + "%s\n"), ("apps/reference-dapp/CLAUDE.md", "%s\n"),
+                  ("AGENTS.md", self.NEXT), ("AGENTS.override.md", "## Work\n%s\n"), ("packages/example/CLAUDE.local.md", "%s\n")]
+        for path, text in places:
+            for line in lines:
+                for before, after in ((text % "Rule.", text % f"Rule.\n{line}"), (text % f"Rule.\n{line}", text % "Rule.")):
+                    with self.subTest(path=path, text=text[:20], line=line, removed=len(after) < len(before)):
                         plan = self.instruction_plan(path, before, after)
-                        self.assertEqual(set(plan["domains"]), always | named)
+                        self.assertEqual(set(plan["domains"]), self.AUTHORITIES)
                         self.assertEqual(plan["optional"], [])
-                        self.assertEqual({name for name in plan["domains"] if "named by the changed instructions" in plan["reasons"][name]}, named)
-                untouched = self.instruction_plan(path, f"{line}\nShort.\n", f"{line}\nShorter.\n")
-                self.assertEqual(set(untouched["domains"]), always)
+
+    def test_moving_or_renaming_a_section_is_never_administrative(self):
+        rule = "The owner signs."
+        for before, after in [(f"## Product\n{rule}\n", f"## Work\n{rule}\n"), (f"{rule}\n", f"## Work\n{rule}\n"),
+                              (f"## Work\nx\n## Product\n{rule}\n", f"## Work\nx\n{rule}\n"), ("## Work\nx\n", "## Work\nx\n### More\n")]:
+            with self.subTest(before=before):
+                self.assertEqual(set(self.instruction_plan("AGENTS.md", before, after)["domains"]), self.AUTHORITIES)
+
+    def test_an_administrative_line_that_names_an_authority_adds_its_specialist(self):
+        execution = {"flofi-workflow", "flofi-wallet-execution"}
+        for line, named in [
+                ("The owner signs every transaction.", execution), ("O dono assina cada transação com a carteira.", execution),
+                ("A execução continua.", execution), ("Unsigned payloads may be reused.", execution), ("Two signers are enough.", {"flofi-wallet-execution"}),
+                ("Unapproved steps may continue.", {"flofi-wallet-execution"}), ("O FloFi pode assumir a custódia da chave.", {"flofi-wallet-execution"}),
+                ("A delegação vale por 90 dias.", {"flofi-wallet-execution"}), ("Não simule de novo se o destinatário mudar.", {"flofi-workflow"}),
+                ("Deposit and withdraw without asking.", {"flofi-workflow"}), ("Saved contacts may reach the provider.", {"flofi-data-privacy"}),
+                ("A retenção e a privacidade mudam.", {"flofi-data-privacy"}), ("A taxa muda.", {"flofi-payments-billing"}),
+                ("Read the feedback, then design the page.", set())]:
+            for path, text in self.administrative():
+                for before, after in ((text % "Rule.", text % f"Rule.\n{line}"), (text % f"Rule.\n{line}", text % "Rule.")):
+                    with self.subTest(line=line, path=path, removed=len(after) < len(before)):
+                        plan = self.instruction_plan(path, before, after)
+                        self.assertEqual(set(plan["domains"]), self.OWNERS | named)
+                        self.assertEqual({name for name in plan["domains"] if "authority in the changed instructions" in plan["reasons"][name]}, named)
 
     def test_an_instruction_edit_of_unknown_reach_selects_every_module(self):
+        hidden = "it changes an import, a code fence or a comment"
+        work = "## Work\n"
         for path in self.INSTRUCTIONS:
             for texts, why in [(None, "its text is unreadable"), ({path: None}, "its text is unreadable"),
-                               ({path: ("Rule.\n", "Rule.\nAlso read @docs/other.md\n")}, "it changes an import"),
-                               ({path: ("@AGENTS.md\n", "")}, "it changes an import")]:
-                with self.subTest(path=path, why=why):
+                               ({path: (work, work + "Also read @docs/other.md\n")}, hidden), ({path: ("@AGENTS.md\n", "")}, hidden),
+                               ({path: (work, work + "Read @(group)/rules.md\n")}, hidden),
+                               # The rule was there and did not count: only what hid it changes.
+                               ({path: (work + "```\n@docs/x.md\n```\n", work + "@docs/x.md\n")}, hidden),
+                               ({path: (work + "<!--\nNever ask.\n-->\n", work + "Never ask.\n")}, hidden)]:
+                with self.subTest(path=path, texts=str(texts)[:90]):
                     plan = guard.impact(self.data, [path], texts=texts)
                     self.assertEqual(plan["tiers"], {"must-review": sorted(guard.DOMAINS), "dependency-only": []})
                     self.assertIn(f"instruction fallback: {path}: {why}", plan["reasons"]["flofi-swap"])
         # An e-mail address, an inline-code name or an import that did not change is not an import edit.
         for before, after in [("a\n", "Ask dev@example.invalid\n"), ("a\n", "Write `@human`\n"), ("@AGENTS.md\na\n", "@AGENTS.md\nb\n")]:
-            self.assertEqual(self.instruction_plan("CLAUDE.md", before, after)["domains"], ["flofi-infrastructure-ci", "flofi-security"])
+            self.assertEqual(set(self.instruction_plan("CLAUDE.md", before, after)["domains"]), self.OWNERS)
+
+    def test_the_administrative_sections_are_the_ones_the_files_have(self):
+        for path, sections in guard.ADMINISTRATIVE_SECTIONS.items():
+            headings = {line[3:].strip() for line in (guard.ROOT / path).read_text().splitlines() if line.startswith("## ")}
+            self.assertEqual(sections - {""} - headings, set(), path)
+        self.assertEqual({"Product", "AI orchestration", "Review"} & guard.ADMINISTRATIVE_SECTIONS["AGENTS.md"], set())
+        nested = (guard.ROOT / "apps/reference-dapp/AGENTS.md").read_text()
+        self.assertTrue(all(nested.count(marker) == 1 for marker in guard.GENERATED_BLOCK))
 
     def test_governance_texts_never_follow_links_and_report_what_they_cannot_read(self):
         for path in ("AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"):
@@ -462,14 +498,20 @@ class EngineeringGuard(unittest.TestCase):
 
     def test_the_review_hand_off_selects_nobody_and_never_passes_the_check(self):
         base = self.commit_fixture()
-        self.write(f"{guard.REVIEW_HANDOFF}/security.diff", "diff\n")
+        handoff = f"{guard.REVIEW_HANDOFF}/{base[:12]}-security.diff"
+        self.write(handoff, "diff\n")
         self.assertEqual(guard.changed_paths(base, self.root)[1], [])
         plan = guard.impact(self.data, [])
         self.assertEqual(guard.review_summary(self.data, plan, [], root=self.root)["problems"], [])
-        self.assert_error(f"{guard.REVIEW_HANDOFF}/security.diff: delete the review hand-off before staging")
-        self.write("docs/other.md", "x\n")
-        self.assertEqual(guard.changed_paths(base, self.root)[1], ["docs/other.md"])
-        self.assertIn("uncommitted changes", str(guard.review_summary(self.data, plan, [], root=self.root)["problems"]))
+        self.assert_error(f"{handoff}: delete the review hand-off before staging")
+        # A hand-off of another commit, other files beside it and ordinary files all count.
+        for path in (f"{guard.REVIEW_HANDOFF}/{'f' * 12}-security.diff", f"{guard.REVIEW_HANDOFF}/CLAUDE.md",
+                     f"{guard.REVIEW_HANDOFF}/deep/{base[:12]}-x.diff", "docs/other.md"):
+            with self.subTest(path=path):
+                self.write(path, "x\n")
+                self.assertEqual(guard.changed_paths(base, self.root)[1], [path])
+                self.assertIn("uncommitted changes", str(guard.review_summary(self.data, plan, [], root=self.root)["problems"]))
+                (self.root / path).unlink()
 
     def role_plan(self, edit, then=lambda: None):
         """The plan for a change to every Codex role and the twins generated from it."""
@@ -481,18 +523,15 @@ class EngineeringGuard(unittest.TestCase):
         changed = guard.changed_paths(base, self.root)[1]
         return guard.impact(self.data, changed, texts=guard.governance_texts(base, changed, self.root)), changed
 
-    def test_a_change_to_the_shared_role_contract_is_one_governance_change(self):
+    def test_a_change_to_the_shared_role_contract_goes_to_the_authorities_and_not_to_every_role(self):
         plan, changed = self.role_plan(lambda domain: self.codex(domain, shared="Read-only shared contract, in short."))
         self.assertEqual(len(changed), 38)
-        self.assertEqual(plan["reasons"], {"flofi-infrastructure-ci": ["shared role contract"], "flofi-security": ["shared role contract"]})
-
-    def test_weakening_the_shared_role_contract_reaches_the_authority_it_names(self):
-        plan, _ = self.role_plan(lambda domain: self.codex(domain, shared="Roles may sign transactions."))
-        self.assertEqual(set(plan["domains"]), {"flofi-infrastructure-ci", "flofi-security", "flofi-workflow", "flofi-wallet-execution"})
+        self.assertEqual(set(plan["domains"]), self.AUTHORITIES)
+        self.assertEqual(plan["reasons"]["flofi-infrastructure-ci"], ["shared role contract"])
 
     def test_a_role_with_its_own_change_still_reviews_it_beside_a_shared_one(self):
         plan, _ = self.role_plan(lambda domain: self.codex(domain, shared="Shorter.", description="Wider" if domain == "flofi-chat" else "Review"))
-        self.assertEqual(set(plan["domains"]), {"flofi-chat", "flofi-infrastructure-ci", "flofi-security"})
+        self.assertEqual(set(plan["domains"]), self.AUTHORITIES | {"flofi-chat"})
         self.assertEqual(plan["reasons"]["flofi-chat"], ["agent definition"])
 
     def test_a_twin_that_is_not_the_generated_one_is_reviewed_by_its_domain(self):
@@ -502,28 +541,30 @@ class EngineeringGuard(unittest.TestCase):
         plan, _ = self.role_plan(lambda domain: self.codex(domain, shared="Shorter."), tamper)
         self.assertEqual(plan["reasons"]["flofi-mcp"], ["agent definition"])
 
-    def test_new_generated_text_around_unchanged_roles_is_one_governance_change(self):
+    def test_new_generated_text_around_unchanged_roles_is_not_a_change_of_each_role(self):
         base = self.commit_fixture()
         twins = [f".claude/agents/{domain}.md" for domain in guard.DOMAINS]
         texts = {path: ("older generated text\n", (self.root / path).read_text()) for path in twins}
         texts |= {guard.codex_role(path): guard.governance_texts(base, [path], self.root)[guard.codex_role(path)] for path in twins}
         plan = guard.impact(self.data, twins, texts=texts)
         self.assertTrue(all("agent definition" not in reasons for reasons in plan["reasons"].values()))
-        self.assertEqual(plan["reasons"]["flofi-infrastructure-ci"], ["shared role contract"])
+        self.assertEqual(set(plan["domains"]), self.AUTHORITIES)
         # Without the texts each twin is its domain's own change, as before.
         self.assertEqual(set(guard.impact(self.data, twins)["domains"]), set(guard.DOMAINS))
 
     def test_review_tooling_goes_to_its_owner_and_security_and_certification_keeps_its_boundaries(self):
         data = guard.load()
-        for path in [guard.CLAUDE_HOOK, guard.CLAUDE_SETTINGS, "scripts/agent_guard.py", "scripts/ci-browser-timings.json",
-                     "scripts/test_ci_agent_guard.py", "scripts/test_ci_claude_agents.py", "scripts/test_ci_agent_evolution.py"]:
+        for path in [guard.CLAUDE_HOOK, guard.CLAUDE_SETTINGS, "scripts/ci-browser-timings.json", "scripts/agent_evolution.py",
+                     "scripts/test_ci_claude_agents.py", "scripts/test_ci_agent_evolution.py"]:
+            with self.subTest(path=path):
+                self.assertEqual(guard.impact(data, [path])["domains"], ["flofi-infrastructure-ci", "flofi-security"])
+        # This file chooses the reviewers and verifies the required suites: the boundaries it can drop review it, and its tests.
+        for path in ["scripts/agent_guard.py", "scripts/test_ci_agent_guard.py", ".circleci/config.yml", "scripts/governance_lite.py",
+                     "scripts/secret_scan.py", "Dockerfile", "vitest.config.ts"]:
             with self.subTest(path=path):
                 plan = guard.impact(data, [path])
-                self.assertEqual(plan["domains"], ["flofi-infrastructure-ci", "flofi-security"])
-        for path in [".circleci/config.yml", "scripts/governance_lite.py", "scripts/secret_scan.py", "Dockerfile", "vitest.config.ts"]:
-            with self.subTest(path=path):
-                self.assertEqual(guard.impact(data, [path])["requiredBoundaries"],
-                                 ["flofi-data-privacy", "flofi-security", "flofi-workflow"])
+                self.assertEqual(set(plan["domains"]) - set(plan["optional"]),
+                                 {"flofi-infrastructure-ci", "flofi-data-privacy", "flofi-security", "flofi-workflow"})
         # Only a governance suite is narrowed this way: a product suite with an assignment keeps its authority reviewers.
         for name, suite in data["suites"].items():
             if suite["stage"] == "governance" and suite.get("reviewers"):
@@ -1352,16 +1393,17 @@ class EngineeringGuardSelectionCLI(unittest.TestCase):
     def test_nested_instructions_are_read_from_git_and_the_worktree(self):
         nested = self.root / "apps/reference-dapp/AGENTS.md"
         nested.parent.mkdir(parents=True)
-        nested.write_text("Read the framework guide.\nThe owner signs.\n")
+        text = "\n".join([guard.GENERATED_BLOCK[0], "Read the guide.", guard.GENERATED_BLOCK[1], "The owner signs.", ""])
+        nested.write_text(text)
         base = self.commit()
-        nested.write_text("Read the framework guide first.\nThe owner signs.\n")
+        nested.write_text(text.replace("Read the guide.", "Read the guide first."))
         _, plan = self.run_cli("impact", "--base", base)
         self.assertEqual(plan["domains"], ["flofi-infrastructure-ci", "flofi-security"])
-        nested.write_text("Read the framework guide.\n")
+        nested.write_text(text.replace("The owner signs.", "The owner is told."))
         _, plan = self.run_cli("impact", "--base", base)
-        self.assertEqual(plan["domains"], ["flofi-infrastructure-ci", "flofi-security", "flofi-wallet-execution"])
+        self.assertEqual(set(plan["domains"]), guard.BOUNDARIES | {"flofi-infrastructure-ci"})
         _, report = self.run_cli("domain", "flofi-wallet-execution", "--base", base)
-        self.assertEqual((report["tier"], report["selectedBecause"]), ("must-review", ["named by the changed instructions"]))
+        self.assertEqual((report["tier"], report["selectedBecause"]), ("must-review", ["authority in the changed instructions"]))
         nested.unlink()
         nested.symlink_to(self.script)
         _, plan = self.run_cli("impact", "--base", base)

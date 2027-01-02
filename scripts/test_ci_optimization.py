@@ -988,10 +988,9 @@ class CiParity(unittest.TestCase):
         config = (ROOT / 'apps/reference-dapp/next.config.ts').read_text()
         self.assertEqual(config.count('turbopackFileSystemCacheForBuild'), 1)
         self.assertIn("...(process.env.CIRCLECI === 'true' && !process.env.VERCEL ? { turbopackFileSystemCacheForBuild: false } : {})", config)
-        # A build must never start from another one: no cache or artifact carries `.next/cache`.
-        cached = [line for steps in self.jobs.values() for step, _, lines in steps if step in {'save_cache', 'restore_cache'} for line in lines]
-        self.assertNotIn('.next', ' '.join(cached))
-        self.assertIn('.next/cache', (ROOT / 'scripts/ci_build_artifact.py').read_text())
+        # Skipping the write loses nothing only while no job caches a build output (test_p_caches_hold_only_digest_verified_raw_archives) and the
+        # artifact leaves the folder out (BuildArtifact).
+        self.assertIn('CIRCLECI', json.loads((ROOT / 'turbo.json').read_text())['globalEnv'])
 
     def test_governance_checks_whitespace_over_every_commit_the_branch_adds(self):
         # CircleCI builds a branch push, where HEAD^1 HEAD is only the last commit: a whitespace error made earlier in

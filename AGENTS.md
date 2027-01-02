@@ -78,9 +78,9 @@ financial facts, risks and consent visible and precise before each decision.
   and affected channel, MCP and developer boundaries. Otherwise UI needs only
   flofi-frontend-ux and plain text none. Instruction files (AGENTS.md, CLAUDE.md,
   docs/SCOPE_GUARD.md and nested ones) are governance, not plain text: they always
-  need every reviewer the impact report requires. It reads their changed lines:
-  infrastructure and security for any edit, the specialist of each authority they
-  name, and all of them when it cannot tell.
+  need every reviewer the impact report requires: infrastructure and security for
+  administrative text, every authority reviewer for any other, all specialists when
+  the diff does not show its reach.
 - Reviews are read-only. Confirm a finding before fixing it, follow up only on it.
   Main owns shared files and integrates.
 

@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+import unicodedata
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,8 +35,8 @@ DOMAINS = tuple("flofi-" + name for name in (
 CLAUDE_SETTINGS = ".claude/settings.json"
 CLAUDE_HOOK = ".claude/hooks/flofi_agent_hooks.py"
 CLAUDE_RUNS = ".claude/flofi-agent-runs"
-# Main's untracked diffs for the specialists. Not part of a revision, so they neither select a reviewer nor make the reviewed commit unclean.
-# `check` refuses the folder until it is deleted, tracked or not.
+# Main's untracked diffs for the specialists, named after the commit they show. Those of the current commit neither select a reviewer nor make it
+# unclean; an older one or any other file does. `check` refuses the folder until it is deleted.
 REVIEW_HANDOFF = ".flofi-review"
 CLAUDE_AGENTS = frozenset(f".claude/agents/{domain}.md" for domain in DOMAINS)
 CLAUDE_FILES = CLAUDE_AGENTS | {CLAUDE_SETTINGS, CLAUDE_HOOK}
@@ -45,21 +46,25 @@ CLAUDE_FILES = CLAUDE_AGENTS | {CLAUDE_SETTINGS, CLAUDE_HOOK}
 CLAUDE_HANDBACK = "SubagentHandback"
 CLAUDE_FRONTMATTER = {"tools": "Read", "model": "inherit",
                       "disallowedTools": "Agent, Bash, Edit, Write, NotebookEdit, Grep, Glob, WebFetch, WebSearch, mcp__*"}
-_HOOK_ARGS = ["-I", "${CLAUDE_PROJECT_DIR}/" + CLAUDE_HOOK]
-_RECORD = [{"hooks": [{"type": "command", "command": "python3", "args": _HOOK_ARGS + ["record"], "timeout": 10}]}]
+_HOOK_PATH = "${CLAUDE_PROJECT_DIR}/" + CLAUDE_HOOK
+# Recording is observation only: without Python or the hook file it does nothing. Python's own exit 2 would hold a subagent that is finishing.
+CLAUDE_RECORD_DISPATCH = 'python3 -I "$1" record 2>/dev/null || exit 0'
+_RECORD = [{"hooks": [{"type": "command", "command": "sh", "args": ["-c", CLAUDE_RECORD_DISPATCH, "flofi-review-record", _HOOK_PATH],
+                       "timeout": 10}]}]
 _RECORD_BASH = [{"matcher": "Bash", **_RECORD[0]}]
-# Claude Code marks a subagent's event, and a session started as an agent, with these keys. Quotes inside a value are escaped, so text never
-# looks like one. Without them it is the main session, which goes on without Python or the hook file. Any other event needs the guard to answer.
+# Claude Code marks a subagent's event, and a session started as an agent, with these keys. Quotes inside a longer value are escaped, so quoted
+# text does not look like one. Without them it is the main session, which goes on without Python or the hook file. Any other event needs the
+# guard's answer: exit 2 refuses the call.
 CLAUDE_GUARD_DISPATCH = """event=$(cat)
 case $event in
-*'"agent_type"'*|*'"agent_id"'*) printf %s "$event" | python3 -I "$1" guard ;;
+*'"agent_type"'*|*'"agent_id"'*) printf %s "$event" | python3 -I "$1" guard || exit 2 ;;
 '{'*'"tool_name"'*'}') ;;
 *) echo 'FloFi review guard: unreadable hook input' >&2; exit 2 ;;
 esac"""
 CLAUDE_SETTINGS_CONTENT = {"hooks": {
     "SessionStart": _RECORD, "SubagentStart": _RECORD, "SubagentStop": _RECORD, "SessionEnd": _RECORD,
     "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "sh",
-                                               "args": ["-c", CLAUDE_GUARD_DISPATCH, "flofi-review-guard", _HOOK_ARGS[1]],
+                                               "args": ["-c", CLAUDE_GUARD_DISPATCH, "flofi-review-guard", _HOOK_PATH],
                                                "timeout": 10, "onFailure": "block"}]}],
     "PostToolUse": _RECORD_BASH, "PostToolUseFailure": _RECORD_BASH,
 }}
@@ -76,24 +81,33 @@ BOUNDARIES = frozenset({"flofi-security", "flofi-workflow", "flofi-wallet-execut
 TEST_PATH = re.compile(r"(?:\.(?:test|spec|test-harness)\.[^/]+$|^scripts/test_.*\.py$|^tests/|/(?:test|e2e|test-utils)/)")
 MAX_CONCURRENT_REVIEWS = 3
 LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
-# Instruction files change how work is done, not a product domain: their owner and security review every edit, and the specialists whose
-# authority its changed lines name. An edit whose reach cannot be read selects every module. An earlier review never survives one
-# (`unchanged_review`). The manifest is compared with its base revision instead.
+# Instruction files change how work is done, not a product domain: their owner and security review every edit. Only text known to be administrative
+# stops there. Every other edit also asks each authority reviewer (BOUNDARIES), and one that may bring text the diff does not show asks everybody.
+# An earlier review never survives one (`unchanged_review`). The manifest is compared with its base revision instead.
 GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"})
 INSTRUCTION_NAMES = frozenset({"AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"})
 GOVERNANCE_REVIEWERS = ("flofi-infrastructure-ci", "flofi-security")
-# English and Portuguese stems. Wide on purpose: a word too many costs one review, a word too few loses it.
-INSTRUCTION_TOPICS = {name: re.compile(rf"\b(?:{stems})", re.I) for name, stems in {
-    "flofi-workflow": r"financ|money|dinheiro|funds?\b|fundos?\b|amount|valor|asset|ativo|balance|saldo|swap|bridge|lend|borrow|liquidity|transfer"
-                      r"|transa[cç]|execut|simulat|simula[cç]|reconcil|recover|recupera|mainnet|protocol|recipient|workflow",
-    "flofi-wallet-execution": r"wallet|carteira|sign(?:s|ed|ing|atures?|er)?\b|assin|custod|approv|aprov|authoriz|autoriz|transa[cç]"
-                              r"|execut|mainnet|seed|private key|delegat|automation wallet",
-    "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retention|reten[cç]|delet|database|postgres"
-                          r"|migrat|migra[cç]|telemetry|contact|contato",
+# `## ` sections; "" is the text before the first one. A heading itself is never administrative: it decides what this list means.
+ADMINISTRATIVE_SECTIONS = {
+    "AGENTS.md": frozenset({"UX Copy & Communication Governance", "Work", "Validate"}),
+    "CLAUDE.md": frozenset({"", "Working style"}),
+    "docs/SCOPE_GUARD.md": frozenset({"Checks and history"}),
+}
+# The block that `next dev` writes into an application's AGENTS.md.
+GENERATED_BLOCK = ("<!-- BEGIN:nextjs-agent-rules -->", "<!-- END:nextjs-agent-rules -->")
+# An administrative line can still name an authority. English and Portuguese stems, without accents. They only add reviewers.
+INSTRUCTION_TOPICS = {name: re.compile(rf"\b(?:un|re|co|pre|non|multi)?-?(?:{stems})", re.I) for name, stems in {
+    "flofi-workflow": r"workflow|financ|money|dinheiro|funds?\b|fundos?\b|amount|valor|quantia|asset|ativo|balance|saldo|swap|bridge|lend|borrow"
+                      r"|emprest|liquid|transfer|transac|execu|simul|reconcil|recover|recupera|settle|mainnet|protocol|recipient|destinat|slippage"
+                      r"|payload|deposit|withdraw|saque",
+    "flofi-wallet-execution": r"wallet|carteira|sign(?:s|ed|ing|atures?|ers?)?\b|assin|custod|approv|aprov|authoriz|autoriz|transac|execu|mainnet"
+                              r"|seed|mnemonic|private key|chave|delega|allowance|spend|broadcast|payload",
+    "flofi-data-privacy": r"privac|privad|personal|pessoa[il]|tenant|isola|consent|retention|retenc|delet|database|postgres|migra|telemetr|contact"
+                          r"|contato",
     "flofi-payments-billing": r"fees?\b|taxas?\b|billing|payment|pagament|charg|cobran|pric(?:e|ing)",
 }.items()}
-# Claude Code loads `@path` from an instruction file, so the changed line alone does not show what it brings.
-INSTRUCTION_IMPORT = re.compile(r"(?<![\w`])@[\w./~-]+")
+# Claude Code loads `@path` from an instruction file, and a code fence or an HTML comment decides if the text around it counts.
+HIDDEN_REACH = re.compile(r"(?<![\w`])@\S|^\s*(?:```|~~~)|<!--|-->")
 MANIFEST_DIFF_KEYS = frozenset({"modules", "suites", "requiredUnitSuites", "requiredPostgresSuites"})
 MANIFEST_OWNER = "flofi-infrastructure-ci"
 # A domain selected only for these reasons is a dependency-only reviewer; any other reason makes it must-review. `review` expects every
@@ -108,6 +122,11 @@ def git_paths(root=ROOT):
         cwd=root, check=True, capture_output=True,
     )
     return sorted(set(p.decode() for p in result.stdout.split(b"\0") if p))
+
+
+def handoff_pathspec(head):
+    """Everything but the review hand-off of this commit."""
+    return ["--", ".", *(f":(exclude,glob){REVIEW_HANDOFF}/{head[:12]}-*.{kind}" for kind in ("diff", "json") if head)]
 
 
 def maintained(path):
@@ -408,18 +427,36 @@ def governance_texts(revision, changed, root=ROOT):
     return texts
 
 
-def changed_lines(before, after):
-    return [line[1:] for line in difflib.ndiff(before.splitlines(), after.splitlines()) if line[:1] in "+-"]
+def administrative_lines(path, text):
+    """The indexes of the lines known to hold only working instructions."""
+    lines, known, section, generated = text.splitlines(), set(), "", False
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        generated = line.strip() == GENERATED_BLOCK[0] or generated and line.strip() != GENERATED_BLOCK[1]
+        if (section in ADMINISTRATIVE_SECTIONS.get(path, ()) and not line.startswith("#")
+                or generated and path not in GOVERNANCE_PATHS and GENERATED_BLOCK[1] in text):
+            known.add(index)
+    return known
 
 
-def instruction_reviewers(pair):
-    """(specialists the changed lines name, None), or (None, why) when the reach of the edit is unknown."""
+def instruction_reach(path, pair):
+    """(specialists an instruction edit needs beside its owner and security, None), or (None, why) when the diff does not show its reach."""
     if pair is None:
         return None, "its text is unreadable"
-    lines = changed_lines(*pair)
-    if any(INSTRUCTION_IMPORT.search(line) for line in lines):
-        return None, "it changes an import"
-    return {name for name, stems in INSTRUCTION_TOPICS.items() if any(stems.search(line) for line in lines)}, None
+    sides = [(text.splitlines(), administrative_lines(path, text)) for text in pair]
+    changed = [[], []]
+    for tag, *spans in difflib.SequenceMatcher(None, *(lines for lines, _ in sides), autojunk=False).get_opcodes():
+        if tag != "equal":
+            changed[0] += range(*spans[:2])
+            changed[1] += range(*spans[2:])
+    touched = [(lines[index], index in known) for (lines, known), indexes in zip(sides, changed) for index in indexes if lines[index].strip()]
+    if any(HIDDEN_REACH.search(line) for line, _ in touched):
+        return None, "it changes an import, a code fence or a comment"
+    if not all(known for _, known in touched):
+        return set(BOUNDARIES), None
+    plain = [unicodedata.normalize("NFKD", line).encode("ascii", "ignore").decode() for line, _ in touched]
+    return {name for name, stems in INSTRUCTION_TOPICS.items() if any(stems.search(line) for line in plain)}, None
 
 
 def shared_role_edit(path, texts):
@@ -560,12 +597,12 @@ def _selection(data, changed, previous=None, texts=None):
         shared_role = is_role(path) and shared_role_edit(path, texts)
         if is_instruction(path) or shared_role:
             mark(GOVERNANCE_REVIEWERS, "shared role contract" if shared_role else "governance change")
-            named, unknown = instruction_reviewers(texts.get(path))
+            named, unknown = instruction_reach(path, texts.get(path))
             if unknown:
                 # Never under-select silently: the reason every module is selected travels with each domain.
                 blanket.append(f"instruction fallback: {path}: {unknown}")
             else:
-                mark(named, "named by the changed instructions")
+                mark(named, "authority in the changed instructions")
         elif path == MANIFEST:
             delta, fallback = manifest_delta(previous, data)
             if delta is None:
@@ -1077,8 +1114,8 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         warnings.append(f"Earlier gate failures later passed: {', '.join(superseded)}")
     problems.extend(f"Recorded gate failed: {describe(key)}" for key, ok in sorted(latest.items()) if ok is False)
     try:
-        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", ".",
-                                 f":(exclude){REVIEW_HANDOFF}"], cwd=root,
+        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all",
+                                 *handoff_pathspec(head_now)], cwd=root,
                                 capture_output=True, text=True, timeout=10)
         dirty_now = status.stdout.strip() if status.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
@@ -1243,9 +1280,10 @@ def skill_selection(changed, domain=None, root=ROOT):
 
 def changed_paths(base, root=ROOT, *, include_renamed_sources=False):
     merge_base = subprocess.check_output(["git", "merge-base", "HEAD", base], cwd=root, text=True).strip()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     rename_options = ["--no-renames"] if include_renamed_sources else []
     changed = subprocess.check_output(["git", "diff", *rename_options, "--name-only", "-z", merge_base], cwd=root).decode().split("\0")
-    changed += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z", "--", ".", f":(exclude){REVIEW_HANDOFF}"],
+    changed += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z", *handoff_pathspec(head)],
                                        cwd=root).decode().split("\0")
     return merge_base, sorted(set(filter(None, changed)))
 

@@ -1394,7 +1394,9 @@
       "path": "scripts/test_ci_agent_guard.py",
       "stage": "governance",
       "reviewers": [
-        "flofi-security"
+        "flofi-data-privacy",
+        "flofi-security",
+        "flofi-workflow"
       ]
     },
     "app.domain.arbitrum-authoring": {
@@ -10655,6 +10657,7 @@
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "scripts/ux_copy_guard.py",
+        "scripts/agent_guard.py",
         "scripts/bootstrap-anvil.py",
         "scripts/bootstrap-ci.py",
         "scripts/bootstrap-playwright.py",
@@ -10692,6 +10695,7 @@
         "scripts/bootstrap-cloak-circuits.py"
       ],
       "suites": [
+        "scripts.test_ci_agent_guard",
         "scripts.test_ci_client_artifact_scan",
         "scripts.test_ci_ux_copy",
         "scripts.test_ci_dependency_security",
@@ -10722,7 +10726,6 @@
         ".claude/settings.json",
         ".codex/config.toml",
         "scripts/agent_evolution.py",
-        "scripts/agent_guard.py",
         "scripts/ci-browser-timings.json",
         "scripts/ci_timings.py",
         "scripts/verify_claude_agents.py",
