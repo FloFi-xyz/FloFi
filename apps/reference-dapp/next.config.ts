@@ -23,7 +23,8 @@ const config: NextConfig = {
   poweredByHeader: false,
   images: { unoptimized: true },
   // CI containers can expose the host CPU count. Bound page-generation workers to keep the build and PostgreSQL inside the runner's memory budget.
-  ...(process.env.CI ? { experimental: { cpus: 2 } } : {}),
+  // CircleCI never restores `.next/cache` (docs/engineering/CI.md): writing it took 11 seconds of every build, and the artifact leaves it out.
+  ...(process.env.CI ? { experimental: { cpus: 2, ...(process.env.CIRCLECI === 'true' && !process.env.VERCEL ? { turbopackFileSystemCacheForBuild: false } : {}) } } : {}),
   // BUILD-FLOFI-ENGINEERING-EFFICIENCY-002: `next build` repeats the whole-project type check (118 of the CI build's 234 seconds, three builds per
   // pipeline). CircleCI's builds leave it to certification-static, which checks the same tsconfig with the generated route types and which the
   // certification requires. The switch never reaches a hosted deployment, and every other build still checks types itself.

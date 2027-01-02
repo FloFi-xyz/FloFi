@@ -62,7 +62,7 @@ two Cloak builds and their journeys, one after the other. The jobs above remove 
 - The unit and PostgreSQL suites run as two Vitest shards each (`parallelism: 2`). `vitest.config.ts` starts the one unit file that runs for
   minutes first; Vitest's size order started it last, with three workers idle.
 - `governance_lite.py` skips a secret pattern on a file that lacks a text every match needs (23 to 5 seconds, in governance and in the build).
-- Browser job 1 carries the critical tier (428 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
+- Browser job 1 carries the critical tier (440 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
   Twelve shards bring the average job to the same length. More shards would only add setup time.
 
 BUILD-FLOFI-CI-RELIABILITY-001 ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-001.md)) measured 34 pipelines. A normal one takes about 15.3
@@ -76,6 +76,13 @@ minutes: the build, then the longest browser job, then `certification`. What mad
   means CircleCI changed its checkout and nothing may bound it. The first request (5 MB) has the limit without another attempt, and `governance`'s full clone has neither
   ([record](../builds/BUILD-FLOFI-CI-RELIABILITY-003.md)). A checkout that fails is infrastructure: the one "Rerun failed jobs" applies.
 - **The ledger step** resolved every reported file again for every required suite, most of its 45 seconds. It reads each report once now.
+
+BUILD-FLOFI-ENGINEERING-EFFICIENCY-003 ([record](../builds/BUILD-FLOFI-ENGINEERING-EFFICIENCY-003.md)) measured 18 green pipelines: 904 seconds in the
+median, 215 until the build and governance end, 652 in the longest browser job (the average job takes 588) and 22 in `certification`.
+
+- **Stale placement.** Three profiles had grown by 32 to 58 seconds since their measurement, so the same jobs (4, 12 and 8) ended last. The timings are fresh.
+- **A cache nobody reads.** Each `next build` wrote 600 MB of compiler cache into `.next/cache` (11 seconds), which the artifact leaves out and no job restores.
+  CircleCI's builds no longer write it (`next.config.ts`). Hosted and local builds do.
 
 After the governance gate, the engineering knowledge report uses the existing
 `origin/main` fetch on PR branches and the first parent on `main`. The report
@@ -207,6 +214,7 @@ the failed tests with the first line of each error. The class only describes. Th
 Each of these failed a certification or was going to:
 
 - **Dates.** Give the code under test the test's own clock (`now`, or `vi.useFakeTimers({ toFake: ['Date'], now })`). A fixed date in the future is a failure on that date.
+  A limit one second away, read twice on the real clock, fails when the second ends in between (webhook tolerance, `main` after #424).
 - **Log privacy.** A pattern of digits must not meet the logger's own output: give the logger the test's clock and leave out its random ids and duration, only where they have exactly that shape.
 - **Removing a folder a server may still write to:** `rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })`.
 - **Component bundles.** Stub a module of `src/app` with `appModuleStub` (`e2e/app-module-stub.ts`), so an export added later does not break a bundle that never calls it.
@@ -234,6 +242,7 @@ Each of these failed a certification or was going to:
 | Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
 | Checkout limit | Use `checkout` in place of `checkout-revision` in `prepare-workspace` and `certification`, and drop `CheckoutDownload` from `scripts/test_ci_optimization.py`. |
 | Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
+| Build cache | Remove the `turbopackFileSystemCacheForBuild` condition from `apps/reference-dapp/next.config.ts`, and its test in `scripts/test_ci_optimization.py`. |
 | Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
 ## Local credential scanning

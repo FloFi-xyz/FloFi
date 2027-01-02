@@ -1392,7 +1392,12 @@
     },
     "scripts.test_ci_agent_guard": {
       "path": "scripts/test_ci_agent_guard.py",
-      "stage": "governance"
+      "stage": "governance",
+      "reviewers": [
+        "flofi-data-privacy",
+        "flofi-security",
+        "flofi-workflow"
+      ]
     },
     "app.domain.arbitrum-authoring": {
       "path": "apps/reference-dapp/src/domain/arbitrum-authoring.test.ts",
@@ -1424,11 +1429,17 @@
     },
     "scripts.test_ci_agent_evolution": {
       "path": "scripts/test_ci_agent_evolution.py",
-      "stage": "governance"
+      "stage": "governance",
+      "reviewers": [
+        "flofi-security"
+      ]
     },
     "scripts.test_ci_claude_agents": {
       "path": "scripts/test_ci_claude_agents.py",
-      "stage": "governance"
+      "stage": "governance",
+      "reviewers": [
+        "flofi-security"
+      ]
     },
     "scripts.test_ci_dependency_security": {
       "path": "scripts/test_ci_dependency_security.py",
@@ -10608,9 +10619,6 @@
         ".circleci/config.yml",
         ".circleci/scripts/ci-composition.sh",
         ".circleci/scripts/ci-fork.sh",
-        ".claude/hooks/flofi_agent_hooks.py",
-        ".claude/settings.json",
-        ".codex/config.toml",
         ".dockerignore",
         ".gcloudignore",
         ".github/workflows/contracts.yml",
@@ -10648,20 +10656,17 @@
         "patches/circomlibjs@0.1.7.patch",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
-        "scripts/agent_evolution.py",
-        "scripts/agent_guard.py",
         "scripts/ux_copy_guard.py",
+        "scripts/agent_guard.py",
         "scripts/bootstrap-anvil.py",
         "scripts/bootstrap-ci.py",
         "scripts/bootstrap-playwright.py",
-        "scripts/ci-browser-timings.json",
         "scripts/ci-observe.py",
         "scripts/ci-observe.sh",
         "scripts/ci-sbom.sh",
         "scripts/ci_archive_cache.py",
         "scripts/ci_build_artifact.py",
         "scripts/ci_supersede.py",
-        "scripts/ci_timings.py",
         "scripts/export-schemas.mjs",
         "scripts/function_traces.py",
         "scripts/gcp-ci-certify.sh",
@@ -10674,8 +10679,6 @@
         "scripts/summarize-screenshot-diffs.py",
         "scripts/universal-route-matrix.mjs",
         "scripts/vercel_deployment_cleanup.py",
-        "scripts/verify_claude_agents.py",
-        "scripts/verify_codex_agents.py",
         "tsconfig.base.json",
         "turbo.json",
         "vitest.config.ts",
@@ -10692,9 +10695,7 @@
         "scripts/bootstrap-cloak-circuits.py"
       ],
       "suites": [
-        "scripts.test_ci_agent_evolution",
         "scripts.test_ci_agent_guard",
-        "scripts.test_ci_claude_agents",
         "scripts.test_ci_client_artifact_scan",
         "scripts.test_ci_ux_copy",
         "scripts.test_ci_dependency_security",
@@ -10710,7 +10711,33 @@
         "scripts.test_ci_cloak_bundle"
       ],
       "gaps": [
-        "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed.",
+        "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed."
+      ]
+    },
+    {
+      "id": "engineering-review-tooling",
+      "primary": "flofi-infrastructure-ci",
+      "dependencies": [
+        "flofi-security"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        ".claude/hooks/flofi_agent_hooks.py",
+        ".claude/settings.json",
+        ".codex/config.toml",
+        "scripts/agent_evolution.py",
+        "scripts/ci-browser-timings.json",
+        "scripts/ci_timings.py",
+        "scripts/verify_claude_agents.py",
+        "scripts/verify_codex_agents.py"
+      ],
+      "suites": [
+        "scripts.test_ci_agent_evolution",
+        "scripts.test_ci_agent_guard",
+        "scripts.test_ci_claude_agents",
+        "scripts.test_ci_optimization"
+      ],
+      "gaps": [
         "Codex and Claude specialist delegation is model-driven: hooks record and bound what actually runs but cannot force an invocation; the Codex/Claude harness probes need local CLIs and are not CI stages."
       ]
     },

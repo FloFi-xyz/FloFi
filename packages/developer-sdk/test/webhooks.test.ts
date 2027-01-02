@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHmac, randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FloFiWebhookError, verifyWebhook } from '../src/index.js';
 
 const secret = () => 'whsec_' + randomBytes(32).toString('base64');
@@ -14,6 +14,8 @@ const EVENT = JSON.stringify({ id: 'evt_' + 'a'.repeat(26), object: 'event', typ
 const code = async (work: Promise<unknown>) => { try { await work; return 'VERIFIED'; } catch (e) { return e instanceof FloFiWebhookError ? e.code : 'UNEXPECTED'; } };
 
 describe('FloFi Developer SDK webhook verification', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('verifies FloFi\'s Standard Webhooks signature over the raw body and returns the event', async () => {
     const key = secret(), headers = signed(key, EVENT);
     expect(await verifyWebhook({ payload: EVENT, headers, secret: key })).toMatchObject({ id: 'evt_' + 'a'.repeat(26), type: 'approval.claimed', data: { approvalId: 'apr_x' } });
@@ -30,7 +32,10 @@ describe('FloFi Developer SDK webhook verification', () => {
     expect(await code(verifyWebhook({ payload: EVENT, headers: { ...headers, 'webhook-timestamp': String(Number(headers['webhook-timestamp']) + 1) }, secret: key })))
       .toBe('WEBHOOK_SIGNATURE_INVALID');
     expect(await code(verifyWebhook({ payload: EVENT, headers: { ...headers, 'webhook-id': 'evt_' + 'b'.repeat(26) }, secret: key }))).toBe('WEBHOOK_SIGNATURE_INVALID');
-    const old = signed(key, EVENT, Math.floor(Date.now() / 1000) - 301), future = signed(key, EVENT, Math.floor(Date.now() / 1000) + 301);
+    // One clock for signing and verifying: on the real one, a second that ends between them brings `future` inside the tolerance.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const at = (seconds: number) => signed(key, EVENT, Math.floor(Date.now() / 1000) + seconds), old = at(-301), future = at(301);
+    for (const edge of [-300, 300]) expect(await code(verifyWebhook({ payload: EVENT, headers: at(edge), secret: key }))).toBe('VERIFIED');
     expect(await code(verifyWebhook({ payload: EVENT, headers: old, secret: key }))).toBe('WEBHOOK_TIMESTAMP_OUT_OF_RANGE');
     expect(await code(verifyWebhook({ payload: EVENT, headers: future, secret: key }))).toBe('WEBHOOK_TIMESTAMP_OUT_OF_RANGE');
     expect(await code(verifyWebhook({ payload: EVENT, headers: old, secret: key, toleranceSeconds: 600 }))).toBe('VERIFIED');

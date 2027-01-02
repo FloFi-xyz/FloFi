@@ -82,7 +82,7 @@ def assess(root, base, today, upstream=None):
     changed_sources = sorted(changed & (sources.keys() | prior_sources.keys()))
     capabilities = sorted(path for path in changed if guard.maintained(path) and CAPABILITY_PATH.search(path))
     tests = sorted(path for path in changed if path in suites or path in prior_suites or REGRESSION_PATH.search(path))
-    docs = sorted(path for path in changed if path in ENGINEERING_INSTRUCTIONS
+    docs = sorted(path for path in changed if path in ENGINEERING_INSTRUCTIONS or guard.is_instruction(path)
                   or path.startswith(ENGINEERING_DOCS) and path.endswith(".md"))
     roles = sorted(path for path in changed if path.startswith((".codex/agents/", ".claude/agents/")))
     skill_files = sorted(path for path in changed if path.startswith("skills/"))
@@ -122,10 +122,8 @@ def assess(root, base, today, upstream=None):
     missing_suites = sorted(path for path in (suite["path"] for suite in data["suites"].values())
                             if not (root / path).is_file() or (root / path).is_symlink())
     unlinked_tests = sorted(path for path in tests if path not in suites and (root / path).is_file())
-    affected_domains = {Path(path).stem for path in roles if Path(path).stem in guard.DOMAINS}
-    if base is not None:
-        # Keep suite boundaries, direct ownership and manifest deltas aligned with the actual review roster.
-        affected_domains.update(guard.impact(data, changed, before)["domains"])
+    # The actual review roster: suite boundaries, direct ownership, manifest deltas and what an instruction or role edit reaches.
+    affected_domains = [] if base is None else guard.impact(data, changed, before, guard.governance_texts(revision, changed, root))["domains"]
     actions = []
     if changed_sources or capabilities or roles or docs:
         actions.append("Compare changed behavior with the affected role guidance. Verify availability, gates and evidence against current source.")
@@ -145,7 +143,7 @@ def assess(root, base, today, upstream=None):
         "asOf": today.isoformat(),
         "maintenance": "review-required" if actions else "no-signal",
         "actions": actions,
-        "affectedDomains": sorted(affected_domains),
+        "affectedDomains": affected_domains,
         "sourceChanges": changed_sources,
         "capabilityCandidates": capabilities,
         "capabilityCandidatesWithoutSkillMatch": unmatched_capabilities,
@@ -167,7 +165,7 @@ def assess(root, base, today, upstream=None):
         "skillReviewNotes": skill_notes,
         "upstreamReportProvided": upstream is not None,
         "upstreamActions": sorted(set(upstream_actions)),
-        "notice": "Advisory signals. Inspect behavior and record the disposition in the PR. A changed document does not clear a signal.",
+        "notice": "Advisory signals. Inspect behavior and record stale claims and open gaps in the PR. A changed document does not clear a signal.",
     }
 
 
