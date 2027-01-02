@@ -44,6 +44,7 @@ import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
 import { amountsFromOwnerRecord, creditedAmounts } from '../../workflow-runs/received-amounts.ts';
+import { movementOfRecord } from '../../automations/movements.ts';
 
 const T0 = Date.parse('2026-10-25T12:00:00.000Z');
 const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'arbitrum-one': '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
@@ -462,6 +463,10 @@ describe('A–E: Solana ⇄ every EVM mainnet, verified source to verified deliv
     expect(done.evidence).toMatchObject({ evidenceClass: 'MOCKED', route: { provider: 'relay', orderId: done.review.route.order.orderId }, reconciliation: 'RECONCILED',
       feeObligation: { status: 'OBLIGATED', feeAmount: '200000' } });
     expect(universalNeedsObservation(done)).toBe(false);
+    // P02: for the strategy it belongs to it is a bridge of one coin: what left, what came and the fee its network charged. An obligation nobody collected is no cost.
+    const moved = movementOfRecord(done, { id: done.id, occurrenceId: 'occ', at: '2026-12-01T00:00:00Z', kind: 'BRIDGE' })!;
+    expect(moved).toMatchObject({ spent: [{ units: '25000000', asset: { symbol: 'USDC', dollar: true } }], received: [{ units: done.received, asset: { symbol: 'USDC', dollar: true } }], networkFees: [{ asset: { symbol: 'SOL' }, units: (done.attempts.at(-1) as UniversalSolanaAttempt).feeLamports }] });
+    expect(moved.platformFee).toBeUndefined();
     await roundTripLog(c, run.id);
   });
   it('B. Base USDC → Solana USDC: an exact approval, then the deposit (two signatures, shown at Review); Solana delivery proven', async () => {

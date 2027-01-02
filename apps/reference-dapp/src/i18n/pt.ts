@@ -106,6 +106,7 @@ import { portugueseSavedRecipients } from './pt-saved-recipients';
 import { portugueseCopilotAssist } from './pt-copilot-assist';
 import { portugueseLiquidityExecution, portugueseLiquidityPositionValues } from './pt-liquidity-execution';
 import { portugueseProductFix002 } from './pt-product-fix-002';
+import { portugueseStrategyPerformance } from './pt-strategy-performance';
 import { portugueseLiveCanvasActivity } from './pt-live-canvas-activity';
 import { portugueseUxEditorFinops } from './pt-ux-editor-finops';
 import { portugueseUxGuidelines } from './pt-ux-guidelines';
@@ -464,6 +465,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseBitcoinSend,
   // BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card, position actions and protocol links (new keys).
   ...portugueseProductFix002,
+  ...portugueseStrategyPerformance,
   // BUILD-BITCOIN-CROSSCHAIN-004: Bridge from Bitcoin (native BTC through Relay).
   ...portugueseBitcoinCrosschain,
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin-origin conversions in the chat and on the Canvas (new keys).

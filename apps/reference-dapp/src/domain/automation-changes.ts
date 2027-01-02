@@ -26,6 +26,7 @@ import type { Word } from './condition-words.ts';
 import { purchaseQuote, routeIssue } from './copilot-automation.ts';
 import { networkIdentity } from './network-registry.ts';
 import type { WorkflowOwner } from './saved-workflow.ts';
+import type { StrategyPerformance } from './strategy-performance.ts';
 import { DEFAULT_SLIPPAGE_BPS, priceDifferenceLabel } from './slippage-policy.ts';
 
 // ── Which automation ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -83,6 +84,22 @@ export function targetRules(target: RuleTarget, operation: AutomationOp | 'CHANG
   // "Pause it" of one that is paused already is not the pause of the only other one.
   if (it && !last) return { kind: 'NONE', other: candidates };
   return last || fits.length === 1 ? { kind: 'ONE', rule: last ?? fits[0]! } : { kind: 'MANY', rules: fits, all: false };
+}
+
+/** Which automation a question about results points at without naming it: a number of the list on screen, or the one the conversation is about. */
+export function pointedAt(target: RuleTarget, memory: RuleMemory): RuleRef | null {
+  return target.place !== null ? memory.places[target.place - 1] ?? null : same(target, ANY_RULE) ? memory.last : null;
+}
+/**
+ * BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: the strategies a question about results is about. A read asks nobody to pick: every one that fits is shown, ended ones too. `fits` false: what the person
+ * said names none (a number without a list, an alert, another asset), so they see what there is and that it is not what they asked. `meant`: `pointedAt`, when it was asked.
+ */
+export function targetStrategies<T extends Pick<StrategyPerformance, 'strategyId' | 'name' | 'state' | 'about'>>(target: RuleTarget, strategies: readonly T[], meant: RuleRef | null = null): { readonly fits: boolean; readonly strategies: readonly T[] } {
+  const asset = target.asset && assetSymbol(target.asset).toLowerCase(), named = target.name && plain(target.name);
+  let fits = target.place !== null || meant ? strategies.filter(item => item.strategyId === meant?.ruleId) : strategies;
+  fits = fits.filter(({ about, state }) => (!asset || about.assets.some(name => name.toLowerCase() === asset)) && (!target.kind || about.kind === target.kind) && (!target.state || state === target.state));
+  if (named) { const exact = fits.filter(({ name }) => plain(name) === named); fits = exact.length ? exact : fits.filter(({ name }) => plain(name).includes(named)); }
+  return fits.length ? { fits: true, strategies: fits } : { fits: strategies.length === 0, strategies };
 }
 
 // ── What FloFi says ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -475,6 +492,6 @@ export const askedRecall = ({ op }: SavedCall): string => op === 'PAUSE' || op =
 /** For a transcript, in English as every line of it: no person reads these, so they are not in the catalog. */
 export const AUTOMATION_RECALL = Object.freeze({
   LIST: 'Flofi showed the user their saved automations.', STATUS: 'Flofi showed the user how one of their saved automations is doing.', EXPLAIN: 'Flofi explained one of their saved automations to the user.', WHY_NOT_RUN: 'Flofi told the user why one of their saved automations did or did not run.',
-  HISTORY: 'Flofi showed the user the history of one of their saved automations.', PENDING: 'Flofi showed the user what is waiting for them from their automations.', PAUSE: 'Flofi paused a saved automation after the user pressed the button.', RESUME: 'Flofi resumed a saved automation after the user pressed the button.',
+  PERFORMANCE: 'Flofi put a card on screen with how their strategies did, or why that could not be read. Its figures are not in this transcript.', HISTORY: 'Flofi showed the user the history of one of their saved automations.', PENDING: 'Flofi showed the user what is waiting for them from their automations.', PAUSE: 'Flofi paused a saved automation after the user pressed the button.', RESUME: 'Flofi resumed a saved automation after the user pressed the button.',
   ARCHIVE: 'Flofi archived a saved automation after the user pressed the button.', CHANGE: 'Flofi saved the change to a saved automation after the user pressed the button.', CREATED: 'Flofi created the automation after the user pressed the button.', FAILED: 'Flofi could not save that. Nothing changed, and the user was told why.',
   UNKNOWN: 'Flofi got no answer, so it does not know whether that was saved.', OPENED: 'Flofi opened a waiting proposal for the user to review.', DISMISSED: 'Flofi dismissed a waiting proposal after the user pressed the button.', NONE: 'Flofi told the user that none of their saved automations fits that request.' } satisfies Readonly<Record<AutomationOp | 'CHANGE' | 'CREATED' | 'FAILED' | 'UNKNOWN' | 'OPENED' | 'DISMISSED' | 'NONE', string>>);

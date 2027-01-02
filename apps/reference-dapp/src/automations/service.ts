@@ -72,7 +72,7 @@ import { shortAddress } from '../domain/wallet-portfolio.ts';
 import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { canonicalSchedule, continueAfter, nextSlotAfter, sameSchedule, scheduleShape, type Schedule } from './schedule.ts';
-import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
+import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, RULES_LISTED, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   priceCheckBucket, unlinkOwner } from './subscriptions.ts';
 import { movedOf, placeOf, readPlan, planNamespacesOf, planSlippage, runsAsWorkflow, stepsOf } from './plan.ts';
@@ -80,6 +80,8 @@ import { planOfWorkflow } from './workflow-plan.ts';
 import { SUPPLY_NETWORKS, supplyOf, supplyReserves, supplyStrategy, type ReserveReader } from './supply.ts';
 import { conditionScale, conditionThreshold, INITIAL_TRIGGER_STATE, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
+import { lineagesOf, PERFORMANCE_LIMITS, strategyFacts } from './performance.ts';
+import type { StrategiesFacts } from '../domain/strategy-performance.ts';
 import type { ActionView, CapabilityView, SupplyCapability, ConditionPreviewView, ConditionReportView, GuardianPrepareDetail, GuardianPrepareRequest, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, PreparedWorkflowView,
   ReplacedView, RuleHistoryView, RuleView, RouteCapability, SchedulePatchView } from './views.ts';
 
@@ -912,6 +914,17 @@ export function createAutomationService(deps: ServiceDeps) {
         if (o.handoffId) await deps.handoffs.revokeForRequester(o.handoffId, ruleScope(ruleId), now).catch(() => null);
       deps.log.info('automation.replaced', { rule: ruleId, replacement: created.ruleId, version: replaced.version });
       return { created: ruleView(created), archived: ruleView(replaced) };
+    },
+
+    /** What the owner's strategies carried out and moved, from what is stored (`performance.ts`). A read: the prices, and what it all comes to, are the caller's (`server/strategy-performance.ts`). */
+    async performance(owner: Owner): Promise<StrategiesFacts> {
+      const now = deps.now(), rules = await store.listRules(owner), all = lineagesOf(rules, await store.continuations(owner)), { occurrences: each, acted: total, strategies } = PERFORMANCE_LIMITS;
+      const occurrences = await store.actedOccurrences(owner, all.flatMap(({ ruleIds }) => ruleIds), each, total, now), held = new Map<string, number>(); for (const o of occurrences) held.set(o.ruleId, (held.get(o.ruleId) ?? 0) + 1);
+      // One that ended without a single date is no strategy anybody would ask about.
+      const real = all.filter(({ rule, ruleIds }) => rule.state === 'ACTIVE' || rule.state === 'PAUSED' || ruleIds.some(id => held.has(id))), lineages = real.slice(0, strategies), short = occurrences.length >= total;
+      await catalogsOf(lineages.map(({ rule }) => rule));
+      return { strategies: await strategyFacts(deps.db, config.tenantId, owner, lineages, rules, occurrences, new Set(lineages.filter(({ ruleIds }) => short || ruleIds.some(id => (held.get(id) ?? 0) >= each)).map(({ rule }) => rule.ruleId)), now),
+        ...real.length > strategies || rules.length >= RULES_LISTED ? { more: true as const } : {} };
     },
 
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {

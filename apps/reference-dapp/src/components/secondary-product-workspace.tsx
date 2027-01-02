@@ -41,6 +41,7 @@ import type { GuardiansContext } from '../appv2/guardians';
 import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
   type SavedRecipientView } from '../domain/saved-recipients';
+import { forgetPage } from '../state/page-memory';
 import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, revalidateSavedRecipients, saveRecipientReference,
   useSavedRecipients } from '../state/saved-recipients-store';
 
@@ -146,7 +147,7 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
     if (account?.origin === 'external') {
       const result = await removeAccountWallet(account.id).catch(() => ({ ok: false as const, code: 'ACCOUNTS_UNAVAILABLE' }));
       if (!result.ok) { setRenameError(accountMessage(result.code)); return; }
-      onAccountChanged();
+      forgetPage('strategies'); onAccountChanged();
     }
     if (entry.active) onDisconnect();
     if (entry.saved) removeSavedCredential(entry.saved.id);

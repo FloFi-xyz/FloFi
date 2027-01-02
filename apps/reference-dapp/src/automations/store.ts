@@ -99,6 +99,8 @@ export interface AutomationStore {
   readonly createRule: (rule: NewRule, now: Date, maxRules: number, within?: (tx: Queryable, rule: RuleRecord) => Promise<void>) => Promise<RuleRecord>;
   readonly listRules: (owner: Owner) => Promise<readonly RuleRecord[]>;
   readonly getRule: (owner: Owner, ruleId: string) => Promise<RuleRecord | null>;
+  /** Each of the owner's rules that took the place of another, or was started again from an ended one, with that one (`archiveReplaced`, `linkReused`). Oldest first. */
+  readonly continuations: (owner: Owner) => Promise<readonly { readonly ruleId: string; readonly before: string }[]>;
   /**
    * Pause, resume or archive (compare-and-set on `version`): `AUTOMATION_NOT_FOUND`, `AUTOMATION_VERSION_CONFLICT`, or the database's
    * transition refusal. Resuming takes `nextEvaluationAt` (computed from now); archiving expires the rule's open occurrences.
@@ -116,6 +118,8 @@ export interface AutomationStore {
   /** Replaces the bound action (owner's explicit rebind) and clears `attention`. */
   readonly rebind: (owner: Owner, ruleId: string, expectedVersion: number, binding: Binding, now: Date) => Promise<RuleRecord>;
   readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly applied?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
+  /** The latest occurrences of these rules that carry an action, at most `perRule` of each and `total` in all, oldest first. */
+  readonly actedOccurrences: (owner: Owner, ruleIds: readonly string[], perRule: number, total: number, now: Date) => Promise<readonly OccurrenceRecord[]>;
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
   /**
    * When the latest occurrence its owner took up was due, over the rule's lineage: completed, or with an approval that was used. Null when there is none. One that was only proposed,
@@ -172,4 +176,6 @@ export interface AutomationStore {
 
 /** Rule limits per owner (non-archived), and history page sizes. */
 export const MAX_RULES_PER_OWNER = 25;
+/** `listRules` answers the latest ones, ended ones too: an owner with more has older ones that are not in it. */
+export const RULES_LISTED = 200;
 export const PERIOD_KEYS: readonly Period[] = Object.freeze(['DAY', 'WEEK', 'MONTH']);

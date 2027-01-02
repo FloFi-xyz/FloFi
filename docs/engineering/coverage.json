@@ -5119,6 +5119,34 @@
     "app.backend.bridge-wallet-result": {
       "path": "apps/reference-dapp/backend/bridge-wallet-result.test.ts",
       "stage": "unit"
+    },
+    "app.domain.strategy-performance": {
+      "path": "apps/reference-dapp/src/domain/strategy-performance.test.ts",
+      "stage": "unit"
+    },
+    "app.server.strategy-performance": {
+      "path": "apps/reference-dapp/src/server/strategy-performance.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.strategies": {
+      "path": "apps/reference-dapp/src/appv2/strategies.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-strategy-results": {
+      "path": "apps/reference-dapp/src/components/copilot-strategy-results.test.tsx",
+      "stage": "unit"
+    },
+    "app.automations.performance.pg": {
+      "path": "apps/reference-dapp/src/automations/performance.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.movements": {
+      "path": "apps/reference-dapp/src/automations/movements.test.ts",
+      "stage": "unit"
+    },
+    "app.state.strategies": {
+      "path": "apps/reference-dapp/src/state/strategies.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5650,7 +5678,13 @@
     "reference-compiler.aave-multi-reserve",
     "app.wallet.position-mint-signer",
     "app.domain.execution-evidence",
-    "app.backend.bridge-wallet-result"
+    "app.backend.bridge-wallet-result",
+    "app.domain.strategy-performance",
+    "app.server.strategy-performance",
+    "app.appv2.strategies",
+    "app.components.copilot-strategy-results",
+    "app.automations.movements",
+    "app.state.strategies"
   ],
   "modules": [
     {
@@ -15441,6 +15475,53 @@
         "Real Phantom and Solflare extensions signed the payments once, by hand, with an empty wallet (docs/builds/evidence/automation-solana-003/WALLETS.md). FloFi Wallet with a real Privy app, mobile and hardware wallets are not certified.",
         "The assistant has no tool to schedule a Solana payment, and a missed or failed payment is shown on the Automations page only: nothing notifies the person."
       ]
+    },
+    {
+      "id": "strategy-performance--automations",
+      "primary": "flofi-automations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow",
+        "flofi-protocol-integrations"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/strategy-performance.ts",
+        "apps/reference-dapp/src/automations/movements.ts",
+        "apps/reference-dapp/src/automations/performance.ts",
+        "apps/reference-dapp/src/server/strategy-performance.ts",
+        "apps/reference-dapp/src/state/strategies.ts",
+        "apps/reference-dapp/src/appv2/strategies.tsx",
+        "apps/reference-dapp/src/appv2/strategies.module.css",
+        "apps/reference-dapp/src/components/copilot-strategy-results.tsx",
+        "apps/reference-dapp/src/i18n/pt-strategy-performance.ts"
+      ],
+      "suites": [
+        "app.domain.strategy-performance",
+        "app.server.strategy-performance",
+        "app.appv2.strategies",
+        "app.components.copilot-strategy-results",
+        "app.automations.movements",
+        "app.state.strategies",
+        "app.automations.performance.pg",
+        "app.automations.boundaries",
+        "app.automations.operations",
+        "app.app.page-account",
+        "app.appv2.agents",
+        "app.appv2.portfolio-overview",
+        "app.domain.automation-changes",
+        "app.server.copilot-automation-tools",
+        "app.server.price-history",
+        "app.i18n.catalog"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-PHANTOM-STRATEGY-MONITORING-001: how strategies did is proved from invented executions on PostgreSQL and from the records the swap, bridge and lending suites settle on their doubles. No live price, model or hosted history was read, and no browser profile opens it.",
+        "Payments, borrowing, repayments and liquidity are counted and not measured. Interest of a deposit is not in its value. Telegram, WhatsApp, MCP and the Developer API link to it or do not offer it."
+      ]
     }
   ],
   "requiredPostgresSuites": [
@@ -15586,6 +15667,7 @@
     "app.workflow-runs.authorization-run.pg",
     "app.scheduled-payments.scheduled-payments.pg",
     "app.mcp.oauth.external-client.pg",
-    "app.workflow-runs.fast-continuation.pg"
+    "app.workflow-runs.fast-continuation.pg",
+    "app.automations.performance.pg"
   ]
 }

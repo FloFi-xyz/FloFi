@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { movementOfRecord } from '../automations/movements';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +68,9 @@ describe('Jupiter service lifecycle (MOCKED loopback, no public submission)', ()
     const observed = await s.service.observe(record.id);
     expect(observed).toMatchObject({ verdict: 'RECONCILED', evidenceClass: 'MOCKED', attempt: { state: 'CONFIRMED', reconciled: true } });
     expect(observed.evidence?.bundle.environment).toBe('MOCKED');
+    // P02: what the strategy it belongs to counts of it: what left and came as the chain proved, and the fee that was paid.
+    const last = observed.observations.at(-1)!; expect(movementOfRecord(observed, { id: record.id, occurrenceId: 'occ', at: '2026-12-01T00:00:00Z', kind: 'TRADE' })).toMatchObject({ spent: [{ units: last.inputSpent }], received: [{ units: last.outputReceived }],
+      networkFees: [{ asset: { symbol: 'SOL', decimals: 9 }, units: last.feeLamports }], expected: observed.review.quote.outAmount });
     expect(observed.journal.entries.filter(e => e.level === 'attempt').map(e => e.toState)).toEqual(['PREPARED', 'SUBMITTING', 'PENDING', 'CONFIRMED']);
   });
   it('swaps USDC into a discovered token named by exact mint: the same mint and decimals from Review through signature, one broadcast and reconciliation (CG-005)', async () => {

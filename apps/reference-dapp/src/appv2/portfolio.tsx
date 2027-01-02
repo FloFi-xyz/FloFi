@@ -34,6 +34,8 @@ import { useSlow, Waiting, WaitingLine } from './waiting';
 import { guardianMetricText, guardianValueText, type GuardianMetric } from '../automations/guardian';
 import { guardedPosition } from '../domain/guardian-view';
 import { useGuardians, type Guardians } from '../state/guardians';
+import { useStrategies } from '../state/strategies';
+import { StrategiesLine } from './strategies';
 import { watchOptionsOf } from './guardian-draft';
 import type { GuardianOpener } from './guardian-prepare';
 import { useNowTime, usePositionGuardians } from './guardians';
@@ -380,6 +382,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const positions = usePositions(evm, solana, chosen);
   // The Guardians of the wallet whose positions are on screen: never of another one. A shell that opens no prepared workflow asks for none.
   const guardians = useGuardians({ enabled: connected && Boolean(wallet.guardians), wallet: positions.selected }), watchedAt = useNowTime(), opener = wallet.guardians ?? NO_OPENER;
+  const strategies = useStrategies({ evm, solana }, connected);
   const whole = usePortfolioSnapshot(evm, solana, Boolean(wallet.bitcoin)), overall = whole.value;
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.
   const [now, setNow] = useState(() => Date.now());
@@ -517,6 +520,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <Allocation snapshot={overall.snapshot} language={language}/>
           <BitcoinFacts snapshot={overall.snapshot} language={language} activity={wallet.bitcoin}/>
         </>}
+
+        <StrategiesLine strategies={strategies}/>
 
         {/* The execution history is a section of Minha conta in V2. */}
         <p className={styles.note}>
